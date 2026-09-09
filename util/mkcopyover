@@ -3,8 +3,10 @@
 #
 # Takes the tree staged by `make pkg-dist` and repacks the parts a user needs to
 # drop into an existing Syndicate Wars fan port folder: the FX3D executable, the
-# runtime DLLs, conf/, language/ and the setup guide. Nothing here is game data,
-# so the zip is safe to redistribute.
+# runtime DLLs, conf/fx3d.ini, language/ and the setup guide. Nothing here is
+# game data, so the zip is safe to redistribute.
+#
+# conf/ is deliberately reduced to fx3d.ini - see the note further down.
 #
 # Usage (from the build directory):
 #   util/mkcopyover [-p PKGDIR] [-o OUTDIR] [-n NAME]
@@ -53,8 +55,19 @@ echo "Assembling $STAGE"
 cp -f "$PKGDIR/syndwarsfx3d.exe" "$STAGE/"
 cp -f "$PKGDIR"/*.dll "$STAGE/"
 
-# Configuration and language data.
-cp -a "$PKGDIR/conf" "$STAGE/"
+# Configuration: fx3d.ini ONLY.
+#
+# Everything else in conf/ (rules.ini, miss*.ini, weapons.ini, panel*.ini,
+# people.ini, cities.ini, cybmods.ini, midipats.cfg, Tone_000/) belongs to the
+# base 2D installation this package is copied over. Those files are either
+# identical to what the user already has, or - in the case of rules.ini - carry
+# whatever the person who built this happened to have set locally. Shipping
+# them would silently overwrite the player's own settings, so the archive
+# deliberately contains the one file FX3D actually owns.
+mkdir -p "$STAGE/conf"
+cp -f "$PKGDIR/conf/fx3d.ini" "$STAGE/conf/"
+
+# Language data.
 [ -d "$PKGDIR/language" ] && cp -a "$PKGDIR/language" "$STAGE/"
 [ -d "$PKGDIR/lang" ] && cp -a "$PKGDIR/lang" "$STAGE/"
 
@@ -81,17 +94,18 @@ It contains no game data and will not install the game for you.
 
 To install:
 
-  1. Back up your game folder, or at least syndwarsfx.exe and conf\.
-  2. Copy everything in this archive INTO your existing game folder -
+  1. Copy everything in this archive INTO your existing game folder -
      the one that already contains syndwarsfx.exe and the data folder.
      Say yes when Windows asks to merge and replace.
-  3. Run syndwarsfx3d.exe.
+  2. Run syndwarsfx3d.exe.
 
 Your original syndwarsfx.exe is not touched, so the software renderer
 remains available alongside the 3D one.
 
-If you have already tuned conf\fx3d.ini yourself, save a copy first -
-this archive ships a fresh one and will replace it.
+The only settings file in here is conf\fx3d.ini, which belongs to the 3D
+renderer. Your rules.ini, mission and weapon files are left alone. If you
+have already tuned fx3d.ini yourself, save a copy first - this archive
+ships a fresh one and will replace it.
 
 Every renderer setting lives in conf\fx3d.ini and is documented inside
 that file. See README-FX3D.md for the full guide, including the in-game

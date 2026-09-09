@@ -111,9 +111,17 @@ cd release && make pkg-dist && make pkg-copyover
 ```
 
 That writes `pkg_dist/SyndWarsFX-fx3d-<version>-<date>.zip`, containing a single top-level
-folder with `syndwarsfx3d.exe`, the runtime DLLs, `conf/`, `language/`, the licence files,
-a short `INSTALL.txt` and `README-FX3D.md` (a copy of `docs/FX3D-Setup-Guide.md`). The user
-unpacks it and copies the contents into their existing game folder.
+folder with `syndwarsfx3d.exe`, the runtime DLLs, `conf/fx3d.ini`, `language/`, the licence
+files, a short `INSTALL.txt` and `README-FX3D.md` (a copy of `docs/FX3D-Setup-Guide.md`).
+The user unpacks it and copies the contents into their existing game folder.
+
+**`conf/` holds fx3d.ini and nothing else.** The rest of `conf/` — `rules.ini`,
+`miss*.ini`, `weapons.ini`, `panel*.ini`, `people.ini`, `cities.ini`, `cybmods.ini`,
+`midipats.cfg`, `Tone_000/` — belongs to the base 2D installation the package is copied
+over. Most are identical to upstream, but `conf/rules.ini` on this branch carries whatever
+the person building it had set locally (zoom limits, ShowTargetHealth, research and revenue
+rates), and shipping it would push those onto every player. The NSIS installer already
+refuses to overwrite `rules.ini`; the zip solves it by not carrying the file at all.
 
 Unlike the installer it takes no backup and does not keep an existing `fx3d.ini` — the
 `INSTALL.txt` and the guide both say so. Override the archive name with

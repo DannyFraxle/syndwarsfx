@@ -29,15 +29,17 @@ contains none of the original game data.
 
 ### From the zip
 
-1. **Back up your installation folder**, or at least `syndwarsfx.exe` and `conf/`.
-   The renderer ships its own `conf/` files and will overwrite them.
-2. Unzip the package **into your existing game folder** — the one that already
+1. Unzip the package **into your existing game folder** — the one that already
    contains `syndwarsfx.exe` and the `data` folder. Say yes when Windows asks to
    merge/replace.
-3. Run **`syndwarsfx3d.exe`**.
+2. Run **`syndwarsfx3d.exe`**.
 
 Your original `syndwarsfx.exe` is untouched, so the software renderer stays
 available; the two can live side by side.
+
+The archive carries exactly one settings file, `conf/fx3d.ini` — the renderer's
+own. Everything else in `conf/` (`rules.ini`, the mission, weapon and panel
+files) comes from your base installation and is left untouched.
 
 > **If you have tuned `conf/fx3d.ini` yourself**, copy it somewhere safe before
 > unzipping. The package ships a fresh one and will replace yours.
