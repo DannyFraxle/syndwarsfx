@@ -634,6 +634,7 @@ extern void prop_text(const char *text, unsigned char *out, long scanline, unsig
 struct HwrBeamSeg {
     unsigned char world;
     unsigned char col;
+    unsigned char glow;
     short thick;
     int a[3], b[3];
 };
@@ -1192,7 +1193,7 @@ static void hwr_sw_collect_effects(void)
             bb->sprite = (uint16_t)slot;
             bb->shade = 48;   /* full brightness — effects are self-lit */
             bb->flags = HWR_BILLBOARD_TRANSLUCENT | HWR_BILLBOARD_NOSHADOW
-                      | (is_fire ? HWR_BILLBOARD_ADDITIVE : 0);
+                      | (is_fire ? (HWR_BILLBOARD_ADDITIVE | HWR_BILLBOARD_FIRE) : 0);
             /* Anchor already IS the quad centre for effects (no feet/anchor
              * offset like Thing sprites) — must explicitly zero since this
              * array slot is reused frame-to-frame and may hold a stale
@@ -2677,6 +2678,9 @@ void hwr_quicklight_cache_flush(void)
     ql_sum_frame++;    /* invalidates every stamp lazily */
 }
 
+static int ql_base_valid;    /* defined below with the lamp-death snapshot */
+static int ql_base_nfull;
+
 static int sw_quicklight_sum(uint16_t light_first)
 {
     int shd = 0, i;
@@ -2688,13 +2692,80 @@ static int sw_quicklight_sum(uint16_t light_first)
     for (light = light_first, i = 0;
          light != 0 && light < next_quick_light && i <= 100; i++) {
         struct HwrQuickLight *ql = &game_quick_lights[light];
-        if (ql->Light < next_full_light)
+        /* Skip temporary lights (explosions, flicker sparks - appended past the
+         * level's static lamps): their per-vertex chain ratios render as hard,
+         * jagged blocks. They are drawn as smooth GL point lights instead. */
+        if (ql->Light < next_full_light &&
+            !(ql_base_valid && (int)ql->Light >= ql_base_nfull))
             shd += (int)game_full_lights[ql->Light].Intensity * (int)ql->Ratio;
         light = ql->NextQuick;
     }
     ql_sum_cache[light_first] = shd;
     ql_sum_stamp[light_first] = ql_sum_frame;
     return shd;
+}
+
+/* Lamp-death correction for the baked floor shade. ShadeR is frozen at its
+ * authored value (the SW floor pass that would refresh it is skipped), so a lamp
+ * destroyed mid-mission would leave its light pool on the ground forever. Track
+ * each quicklight chain's STABLE sum (TrueIntensity, zero for a lamp whose live
+ * Intensity is 0 - flicker animation therefore can't leak in) against a
+ * snapshot of the whole map taken at level start, and apply the change to
+ * ShadeR. Unchanged chains give a delta of exactly 0. */
+static int32_t ql_base_sum[65536];
+static int     ql_base_valid = 0;
+static int     ql_base_nfull = 0;   /* lights below this index are the level's static lamps */
+static short   ql_base_level = -1;
+static unsigned short ql_base_map = 0xFFFF;
+static int32_t ql_delta_cache[65536];
+static uint32_t ql_delta_stamp[65536];
+
+static int sw_quicklight_sum_stable(uint16_t light_first)
+{
+    int shd = 0, i;
+    uint16_t light;
+    if (light_first == 0 || game_quick_lights == NULL || game_full_lights == NULL)
+        return 0;
+    for (light = light_first, i = 0;
+         light != 0 && light < next_quick_light && i <= 100; i++) {
+        struct HwrQuickLight *ql = &game_quick_lights[light];
+        if (ql->Light < next_full_light) {
+            struct HwrFullLight *fl = &game_full_lights[ql->Light];
+            if (fl->Intensity != 0)
+                shd += (int)fl->TrueIntensity * (int)ql->Ratio;
+        }
+        light = ql->NextQuick;
+    }
+    return shd;
+}
+
+static int sw_quicklight_delta(uint16_t light_first)
+{
+    if (light_first == 0 || game_my_big_map == NULL)
+        return 0;
+    if (!ql_base_valid || ql_base_level != current_level || ql_base_map != current_map) {
+        int n, total = HWR_MAP_TILE_WIDTH * HWR_MAP_TILE_WIDTH;
+        memset(ql_base_sum, 0, sizeof(ql_base_sum));
+        for (n = 0; n < total; n++) {
+            uint16_t head = game_my_big_map[n].Shade;
+            if (head != 0)
+                ql_base_sum[head] = sw_quicklight_sum_stable(head);
+        }
+        ql_base_nfull = (int)next_full_light;
+        ql_base_valid = 1;
+        ql_base_level = current_level;
+        ql_base_map = current_map;
+        memset(ql_delta_stamp, 0, sizeof(ql_delta_stamp));
+    }
+    if (ql_delta_stamp[light_first] != ql_sum_frame) {
+        int d = sw_quicklight_sum_stable(light_first) - ql_base_sum[light_first];
+        /* Darkening only (lamp death). Brightening is temporary lights -
+         * explosions, muzzle flashes - which come in per-cell chains and would
+         * paint jagged, over-strong squares on the floor. */
+        ql_delta_cache[light_first] = (d < 0) ? d : 0;
+        ql_delta_stamp[light_first] = ql_sum_frame;
+    }
+    return ql_delta_cache[light_first];
 }
 
 /* SW shade word -> light byte on the unified scale: index = shd>>9 (identity
@@ -2740,8 +2811,10 @@ static uint8_t corner_baked_shade(int cgx, int cgz)
      * axis-aligned squares. Cells without a baked value (never floor-shaded,
      * e.g. column cells) fall back to the runtime formula. */
     if (m->ShadeR != 0) {
-        int v = (int)m->ShadeR * 4;
+        /* shade index = shd>>9 and light byte = index*4, so delta/128 in bytes. */
+        int v = (int)m->ShadeR * 4 + sw_quicklight_delta(m->Shade) / 128;
         if (v > 255) v = 255;
+        if (v < 4)   v = 4;
         return (uint8_t)v;
     }
     return sw_shade_to_byte(((int)m->Ambient << 7) + 256
@@ -3784,7 +3857,16 @@ static int sw_get_faces(void *ctx, HwrGeometryBatch *out)
              * with the camera snapshot this present uses. Reading live things[]
              * here would draw it one sim-turn ahead of the camera -> swims
              * against the road. */
-            int16_t matx_idx = obj_snap[o].matx;
+            int16_t matx_idx;
+            /* Only emit dynamic objects the SW build actually drew this frame.
+             * A scripted vehicle flagged TgF2_ExistsOffMap (invisible helper thing,
+             * e.g. an unreleased reinforcement) still holds a live game_objects[]
+             * slot and a stale obj_snap position, but build_vehicle() skips it
+             * before calling draw_rot_object() - so its live bit stays clear here,
+             * same as the static-object check below. */
+            if (!((hwr_obj_live_mask[o >> 3] >> (o & 7)) & 1))
+                continue;
+            matx_idx = obj_snap[o].matx;
             obj_tx = obj_snap[o].tx;
             obj_ty = obj_snap[o].ty;
             obj_tz = obj_snap[o].tz;
@@ -4825,6 +4907,27 @@ static int sw_get_lights(void *ctx, HwrLight *out, int max)
         out[i].z = (float)fl->Z + 50.0f;    /* 50 PRC south */
         out[i].fdx = 0.0f; out[i].fdz = 0.0f;   /* map lights are round */
         out[i].dynamic = 0;                     /* static map lamp / anti-light */
+        /* Temporary lights (explosions, flashes) are appended past the level's
+         * static lamps. The baked floor/face data can't show them smoothly, so
+         * give them the GL dynamic point-light path: a clean radial falloff. */
+        if (ql_base_valid && nearest[i].idx >= ql_base_nfull && fl->TrueIntensity > 0) {
+            /* Same convention as the fire lights (radius 1.0 = round pool with
+             * the smooth distance falloff). The inverse-square lamp form below
+             * is cut off at max_dist2 while still bright, which shows as an
+             * angular edge. */
+            HwrLightDefaults fld = hwr_lights_defaults();
+            float k = (float)fl->TrueIntensity / 48.0f;
+            if (k < 0.5f) k = 0.5f;
+            if (k > 2.0f) k = 2.0f;
+            float b = fld.firelight_brightness * k;
+            out[i].dynamic = 1;
+            out[i].r = col.r * col.brightness * b;
+            out[i].g = col.g * col.brightness * b;
+            out[i].b = col.b * col.brightness * b;
+            out[i].radius = 1.0f;
+            out[i].max_dist2 = 4194304.0f * (fld.firelight_radius / 21.0f) * k;
+            continue;
+        }
         if (fl->TrueIntensity < 0) {
             /* Anti-light: shader reads .r as the darkening amount and the
              * negative radius as the flag. Use TrueIntensity (stable,
@@ -5546,12 +5649,19 @@ static int hwr_emit_overlay_reqs(HwrOverlayQuad *out, int n, int max)
  * occluded by 3D geometry. World beams (laser) re-project with the live camera
  * every frame (60fps); screen beams (electric zag) use their captured 16Hz screen
  * position + depth. */
+/* Vertex count of the glow-halo range at the front of the last sw_get_beams()
+ * output (the rest, out[hwr_beam_halo_verts..n), is the solid core quads).
+ * hwr_beams_render draws the two ranges as separate passes with different
+ * blend modes — see the comment there. */
+int hwr_beam_halo_verts = 0;
+
 static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
 {
     HwrCamera cam;
     int i, n = 0;
     float cx, cy;
     (void)ctx;
+    hwr_beam_halo_verts = 0;
     if (out == NULL || max < 6 || hwr_beam_count <= 0)
         return 0;
     if (sw_get_camera(NULL, &cam) != 0)
@@ -5559,6 +5669,115 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
     cx = cam.centre_x; cy = cam.centre_y;
     if (cx <= 0.0f || cy <= 0.0f)
         return 0;
+
+    /* Pass 1: soft glow halos, weapon-effect beams only (b->glow — NOT razor
+     * wire or the stasis pod cage, which share this same low-level line
+     * capture but should stay plain). Two shapes:
+     *   glow==1 "angular" capsule (laser centre line, electric zag/plasma/
+     *     shrapnel trails): bright on the centreline, fading to zero at the
+     *     sides and past each tip, so it reads as a glowing tube rather than a
+     *     flat rectangle.
+     *   glow==2 circular (impact sparks, from both beam and gunfire hits): an
+     *     N-gon fan centred on the segment's midpoint, radius independent of
+     *     the segment's own length/orientation, so it reads as a round dot
+     *     instead of a shape stretched by the spark's direction of travel.
+     * Both are drawn additively in their own pass (see hwr_beams_render) so the
+     * fade actually brightens the background instead of just faintly tinting
+     * it. */
+    for (i = 0; i < hwr_beam_count && n + 24 <= max; i++) {
+        const struct HwrBeamSeg *b = &hwr_beam_list[i];
+        float x1, y1, d1, x2, y2, d2, dx, dy, len, ux, uy, dnx, dny, hw, hwg;
+        float r, g, bl, z1, z2, coreA;
+        if (!b->glow)
+            continue;
+        if (b->world) {
+            hwr_ovreq_project(&cam, b->a[0] - (int)cam.cx, b->a[1],
+                b->a[2] - (int)cam.cz, &x1, &y1, &d1);
+            hwr_ovreq_project(&cam, b->b[0] - (int)cam.cx, b->b[1],
+                b->b[2] - (int)cam.cz, &x2, &y2, &d2);
+            hw = (float)b->thick * (cam.scale / 256.0f);
+        } else {
+            x1 = (float)b->a[0]; y1 = (float)b->a[1]; d1 = (float)b->a[2];
+            x2 = (float)b->b[0]; y2 = (float)b->b[1]; d2 = (float)b->b[2];
+            hw = (float)b->thick;
+        }
+        if (hw < 1.0f) hw = 1.0f;
+        dx = x2 - x1; dy = y2 - y1;
+        len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.001f)
+            continue;
+        dnx = dx / len; dny = dy / len;      /* unit along the beam */
+        ux = -dny; uy = dnx;                 /* unit perpendicular */
+        hwg = hw * 8.0f;
+        /* Sparks are only ~1px thick, so floor the halo width or it shrinks to
+         * nothing on them instead of reading as a glow. */
+        if (hwg < 14.0f) hwg = 14.0f;
+        coreA = 0.6f;
+        r = (float)lbPaletteColors[b->col].r / 255.0f;
+        g = (float)lbPaletteColors[b->col].g / 255.0f;
+        bl = (float)lbPaletteColors[b->col].b / 255.0f;
+        z1 = d1 / 65536.0f; if (z1 < -1.0f) z1 = -1.0f; if (z1 > 1.0f) z1 = 1.0f;
+        z2 = d2 / 65536.0f; if (z2 < -1.0f) z2 = -1.0f; if (z2 > 1.0f) z2 = 1.0f;
+#define TO_NDC(px, py, ox, oy) do { (ox) = (px) / cx - 1.0f; (oy) = 1.0f - (py) / cy; } while (0)
+#define HWR_BEAM_V(vx, vy, vz, va) do { \
+            HwrBeamVertex *v = &out[n++]; \
+            v->x = (vx); v->y = (vy); v->z = (vz); \
+            v->r = r; v->g = g; v->b = bl; v->a = (va); } while (0)
+        if (b->glow == 2) {
+            /* Circular: an 8-point fan around the midpoint, ignoring the
+             * segment's own direction/length entirely so it comes out round
+             * regardless of how the spark happens to be angled. */
+            enum { NSIDES = 8 };
+            float mx = (x1 + x2) * 0.5f, my = (y1 + y2) * 0.5f;
+            float mz = (z1 + z2) * 0.5f;
+            float mcx, mcy;
+            float px[NSIDES], py[NSIDES];
+            int k;
+            TO_NDC(mx, my, mcx, mcy);
+            for (k = 0; k < NSIDES; k++) {
+                float ang = (float)k * (6.2831853f / (float)NSIDES);
+                TO_NDC(mx + cosf(ang) * hwg, my + sinf(ang) * hwg, px[k], py[k]);
+            }
+            for (k = 0; k < NSIDES; k++) {
+                int k2 = (k + 1) % NSIDES;
+                HWR_BEAM_V(mcx, mcy, mz, coreA);
+                HWR_BEAM_V(px[k], py[k], mz, 0.0f);
+                HWR_BEAM_V(px[k2], py[k2], mz, 0.0f);
+            }
+            continue;
+        }
+        {
+        float c1x, c1y, c2x, c2y;
+        float e1px, e1py, e1nx, e1ny, e2px, e2py, e2nx, e2ny;
+        float t1x, t1y, t2x, t2y;
+        TO_NDC(x1, y1, c1x, c1y);
+        TO_NDC(x2, y2, c2x, c2y);
+        TO_NDC(x1 + ux * hwg, y1 + uy * hwg, e1px, e1py);
+        TO_NDC(x1 - ux * hwg, y1 - uy * hwg, e1nx, e1ny);
+        TO_NDC(x2 + ux * hwg, y2 + uy * hwg, e2px, e2py);
+        TO_NDC(x2 - ux * hwg, y2 - uy * hwg, e2nx, e2ny);
+        TO_NDC(x1 - dnx * hwg, y1 - dny * hwg, t1x, t1y);
+        TO_NDC(x2 + dnx * hwg, y2 + dny * hwg, t2x, t2y);
+        /* Central strip: centreline (bright) fading to each side (0). */
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(c2x, c2y, z2, coreA); HWR_BEAM_V(e2px, e2py, z2, 0.0f);
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(e2px, e2py, z2, 0.0f); HWR_BEAM_V(e1px, e1py, z1, 0.0f);
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(e1nx, e1ny, z1, 0.0f); HWR_BEAM_V(e2nx, e2ny, z2, 0.0f);
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(e2nx, e2ny, z2, 0.0f); HWR_BEAM_V(c2x, c2y, z2, coreA);
+        /* Rounded end caps, fanned from the bright centre out to the tip. */
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(e1px, e1py, z1, 0.0f); HWR_BEAM_V(t1x, t1y, z1, 0.0f);
+        HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(t1x, t1y, z1, 0.0f); HWR_BEAM_V(e1nx, e1ny, z1, 0.0f);
+        HWR_BEAM_V(c2x, c2y, z2, coreA); HWR_BEAM_V(e2px, e2py, z2, 0.0f); HWR_BEAM_V(t2x, t2y, z2, 0.0f);
+        HWR_BEAM_V(c2x, c2y, z2, coreA); HWR_BEAM_V(t2x, t2y, z2, 0.0f); HWR_BEAM_V(e2nx, e2ny, z2, 0.0f);
+        }
+#undef TO_NDC
+#undef HWR_BEAM_V
+    }
+    hwr_beam_halo_verts = n;
+
+    /* Pass 2: solid core quads for every beam, glow or not — unchanged from the
+     * original opaque line so razor wire / stasis pod (and the beam itself
+     * under the halo) keep their old straight-alpha "replace" look regardless
+     * of the halo's additive blend. */
     for (i = 0; i < hwr_beam_count && n + 6 <= max; i++) {
         const struct HwrBeamSeg *b = &hwr_beam_list[i];
         float x1, y1, d1, x2, y2, d2, dx, dy, len, px, py, hw;

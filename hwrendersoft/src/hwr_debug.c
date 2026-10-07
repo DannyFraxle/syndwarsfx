@@ -443,8 +443,6 @@ void hwr_thingno_render(void)
     if (!dbg_ready && dbg_init() != HWR_OK)
         return;
 
-    dbg_dump_positions();
-
     if (!dbg_thingno_enabled)
         return;
     if (things == NULL || game_objects == NULL)

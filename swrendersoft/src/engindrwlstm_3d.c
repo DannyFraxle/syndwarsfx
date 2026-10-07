@@ -94,7 +94,7 @@ void hwr_capture_overlay(unsigned char kind, int ax, int dyc, int az,
 /* FX3D: record a weapon beam segment for depth-tested hardware rendering. No-op
  * unless FX3D face suppression is active. See struct HwrBeamSeg. */
 void hwr_capture_beam(unsigned char world, unsigned char col, short thick,
-  int ax, int ay, int az, int bx, int by, int bz)
+  int ax, int ay, int az, int bx, int by, int bz, unsigned char glow)
 {
     struct HwrBeamSeg *b;
     if (!engine_hwr_suppress_faces)
@@ -104,6 +104,7 @@ void hwr_capture_beam(unsigned char world, unsigned char col, short thick,
     b = &hwr_beam_list[hwr_beam_count++];
     b->world = world;
     b->col = col;
+    b->glow = glow;
     b->thick = thick;
     b->a[0] = ax; b->a[1] = ay; b->a[2] = az;
     b->b[0] = bx; b->b[1] = by; b->b[2] = bz;
@@ -139,11 +140,14 @@ ushort enlist_draw_mapwho_vect(int x1, int y1, int z1, int x2, int y2, int z2, i
     p_sline->Y2 = sp2.Y;
     p_sline->Col = col;
 
-    /* FX3D: impact spark (build_spark, e.g. lightning weapon) — real world
-     * endpoints (same relative convention as enlist_draw_number), captured as a
-     * world-space beam so it's re-projected at 60fps and depth-tested. */
+    /* FX3D: this generic vect-line path is shared by several cosmetic/ambient
+     * lines (razor wire strands, stasis pod containment cage) that should stay
+     * plain, so captured with no glow here. The one caller that IS a weapon
+     * effect (build_spark, via enlist_draw_mapwho_vect_len below) adds its own
+     * glowing capture on top of this — real world endpoints (same relative
+     * convention as enlist_draw_number), re-projected at 60fps and depth-tested. */
     hwr_capture_beam(1, (unsigned char)col, 1, x1 + engn_xc, 8 * y1 - 8 * engn_yc,
-      z1 + engn_zc, x2 + engn_xc, 8 * y2 - 8 * engn_yc, z2 + engn_zc);
+      z1 + engn_zc, x2 + engn_xc, 8 * y2 - 8 * engn_yc, z2 + engn_zc, 0);
 
     return sline;
 }
@@ -167,6 +171,17 @@ void enlist_draw_mapwho_vect_len(int x1, int y1, int z1,
     x3 = x1 + dt_x * len / dist;
 
     enlist_draw_mapwho_vect(x1, y1, z1, x3, y3, z3, col);
+
+    /* FX3D: this wrapper is only ever called for the weapon-impact spark trail
+     * (build_spark, for both beam and regular-gunfire hits) — add a glowing
+     * beam on top of the plain one just captured, so the spark gets its soft
+     * coloured halo without razor wire / stasis pod (which call
+     * enlist_draw_mapwho_vect directly) picking one up too. glow=2: a round
+     * dot (see sw_get_beams), not the angular capsule used for electric-like
+     * effects — a spark's glow shouldn't be stretched by its own trail
+     * direction/length. */
+    hwr_capture_beam(1, (unsigned char)col, 1, x1 + engn_xc, 8 * y1 - 8 * engn_yc,
+      z1 + engn_zc, x3 + engn_xc, 8 * y3 - 8 * engn_yc, z3 + engn_zc, 2);
 }
 
 void enlist_draw_frame_graphic(int x, int y, int z, ushort frame,
@@ -967,7 +982,7 @@ void enlist_draw_wobble_line(int x1, int y1, int z1,
          * screen space (endpoints arrive already projected), so it stays at the
          * 16Hz sim rate — but is now correctly occluded. */
         hwr_capture_beam(0, p_sline->Col, 1, p_sline->X1, p_sline->Y1,
-          prc_z1 >> 7, p_sline->X2, p_sline->Y2, prc_z1 >> 7);
+          prc_z1 >> 7, p_sline->X2, p_sline->Y2, prc_z1 >> 7, 1);
     }
 }
 
@@ -1038,13 +1053,6 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
     int i, iter_count;
     ubyte flg;
 
-    /* FX3D: the laser/ion beam has real world endpoints, so capture it as a
-     * world-space beam the hardware renderer re-projects every frame (60fps) and
-     * depth-tests against the scene. Y arg matches this function's own
-     * transform_point (Y3d = 8*y - (engn_yc>>3)). */
-    hwr_capture_beam(1, colour, 2, x1, 8 * y1 - (engn_yc >> 3), z1,
-      x2, 8 * y2 - (engn_yc >> 3), z2);
-
     ep1.Flags = 0;
     ep1.X3d = x1 - engn_xc;
     ep1.Z3d = z1 - engn_zc;
@@ -1066,6 +1074,22 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
 
     if ((ep2.Flags & ep1.Flags & 0xF) != 0)
         return;
+
+    /* FX3D: the depth-tested bright centre line down the middle of the beam's
+     * tapered polygon body (mode 15, built below via build_polygon_slice). Its
+     * own per-slice glow fragments into disjointed blocks (each chained slice
+     * scaled from its own centre pulls neighbours' shared edges apart at every
+     * bend) so it isn't attempted here, but the line itself is real content —
+     * this was captured before, just from the UNCORRECTED (x1,y1,z1) muzzle
+     * point instead of scr_x/scr_y/scr_depth (which already has the ofs_x/
+     * ofs_y muzzle-position correction applied above), which is what made it
+     * read as a second, misaligned "ghost" beam once glowing made it visible.
+     * Screen-space (world=0) using the same corrected start and the same raw
+     * end point (ep2) the polygon itself uses, so both ends line up with the
+     * real beam; glow=1 gives it the requested soft halo along its length,
+     * now properly aligned. */
+    hwr_capture_beam(0, colour, 2, scr_x >> 8, scr_y >> 8, scr_depth >> 8,
+      ep2.pp.X, ep2.pp.Y, ep2.Z3d, 1);
 
     scr_dy = (ep2.pp.Y << 8) - scr_y;
     scr_dx = (ep2.pp.X << 8) - scr_x;

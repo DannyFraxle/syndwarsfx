@@ -852,6 +852,8 @@ static const char *spr_frag_src =
     "uniform float uAlpha;\n"            /* output alpha (1 = opaque; <1 = translucent) */
     "uniform int   uEdgeAA;\n"           /* 1 = antialias the cutout via alpha-to-coverage */
     "uniform int  uUnlit;\n"             /* 1 = self-lit (ignore scene lights) — effects */
+    "uniform int  uFire;\n"              /* 1 = flame grade (hot core / bright fade-out) */
+    "uniform vec4 uFireP;\n"             /* x hot_sat, y hot_threshold, z fade_hi, w brightness */
     "uniform float uShadeSat;\n"         /* shadow saturation boost (0 = plain linear) */
     RECOLOUR_GLSL
     "void main(){\n"
@@ -889,6 +891,19 @@ static const char *spr_frag_src =
     "    /* Effects (smoke/fire/glow) are self-lit like the software renderer: the\n"
     "     * baked colour at full brightness, with the per-sprite shade used as an\n"
     "     * ALPHA multiplier so particles can fade out over their life. */\n"
+    "    if (uUnlit == 1 && uFire == 1) {\n"
+    "        /* Flame grade: sprite brightness h is the heat. Keep the hue at full\n"
+    "         * value (so the fade never darkens), push the hot core more saturated,\n"
+    "         * and fade out through alpha instead. */\n"
+    "        float h = max(c.r, max(c.g, c.b));\n"
+    "        vec3 base = c / max(h, 0.001);\n"
+    "        float hot = smoothstep(uFireP.y, 1.0, h);\n"
+    "        float l = dot(base, vec3(0.299, 0.587, 0.114));\n"
+    "        vec3 col = clamp(vec3(l) + (base - vec3(l)) * (1.0 + uFireP.x * hot), 0.0, 1.0);\n"
+    "        float a = smoothstep(0.0, uFireP.z, h);\n"
+    "        frag = vec4(col * uFireP.w, cov * uAlpha * clamp(vShade, 0.0, 1.0) * a);\n"
+    "        return;\n"
+    "    }\n"
     "    if (uUnlit == 1) { frag = vec4(c, cov * uAlpha * clamp(vShade, 0.0, 1.0)); return; }\n"
     "    vec3 light_col = vec3(0.0);\n"
     "    float shadow = 0.0;\n"
@@ -1086,6 +1101,9 @@ static GLint spr_loc_edge_aa = -1;
 static int   spr_edge_aa_live = 0;
 static GLint spr_loc_invpal = -1, spr_loc_pallive = -1, spr_loc_recolour = -1;
 static GLint spr_loc_unlit = -1;
+static GLint spr_loc_fire = -1, spr_loc_firep = -1;
+/* spr_build filter on HWR_BILLBOARD_FIRE: -1 = don't care, 0/1 = exclude/only. */
+static int   spr_want_fire = -1;
 static GLint spr_loc_shadesat = -1;
 static int   spr_ready = 0;
 
@@ -1175,7 +1193,9 @@ static int spr_init(void)
     spr_loc_alpha      = glGetUniformLocation(spr_prog, "uAlpha");
     spr_loc_edge_aa    = glGetUniformLocation(spr_prog, "uEdgeAA");
     spr_loc_unlit      = glGetUniformLocation(spr_prog, "uUnlit");
-    spr_loc_shadesat   = glGetUniformLocation(spr_prog, "uShadeSat");
+    spr_loc_fire       = glGetUniformLocation(spr_prog, "uFire");
+    spr_loc_firep      = glGetUniformLocation(spr_prog, "uFireP");
+    spr_loc_shadesat  = glGetUniformLocation(spr_prog, "uShadeSat");
     spr_loc_invpal     = glGetUniformLocation(spr_prog, "uInvPal");
     spr_loc_pallive    = glGetUniformLocation(spr_prog, "uPalLive");
     spr_loc_recolour   = glGetUniformLocation(spr_prog, "uRecolour");
@@ -1541,6 +1561,9 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
         if (want_additive >= 0 &&
             ((bb->flags & HWR_BILLBOARD_ADDITIVE) != 0) != want_additive)
             continue;
+        if (spr_want_fire >= 0 &&
+            ((bb->flags & HWR_BILLBOARD_FIRE) != 0) != spr_want_fire)
+            continue;
         /* want_unlit: -1 = don't care, 0 = scene-lit only, 1 = unlit only.
          * Used to split the opaque pass so firing sprites bypass lighting. */
         if (want_unlit >= 0 &&
@@ -1794,9 +1817,24 @@ int hwr_sprites_trans_render(const unsigned char *pal8, int filter_linear)
         /* Two sub-passes over the translucent subset: alpha-over (smoke) first,
          * then additive (fire/explosions/glow). Each rebuilds the quad buffers
          * for its blend-mode subset. */
-        for (pass = 0; pass < 2; pass++) {
-            int want_additive = pass;   /* 0 = alpha-over, 1 = additive */
+        {
+            HwrLightDefaults fd = hwr_lights_defaults();
+            glUniform1i(spr_loc_fire, 0);
+            glUniform4f(spr_loc_firep, fd.fire_hot_sat, fd.fire_hot_threshold,
+                        fd.fire_fade_hi, fd.fire_brightness);
+        }
+        /* Pass 2 = flames, split from the other additive glow so they alone get
+         * the [fire] grade (uFire); with the grade off they draw with pass 1. */
+        for (pass = 0; pass < 3; pass++) {
+            int grade = hwr_lights_defaults().fire_grade_enable;
+            int want_additive = pass ? 1 : 0;   /* 0 = alpha-over, 1 = additive */
+            if (pass == 2 && !grade)
+                break;
+            spr_want_fire = grade ? (pass == 2 ? 1 : 0) : -1;
+            if (pass == 0) spr_want_fire = -1;
+            glUniform1i(spr_loc_fire, pass == 2);
             spr_build(billboards, nbill, &cam, 1, want_additive, -1);
+            spr_want_fire = -1;
             if (spr_vcount <= 0)
                 continue;
 
@@ -1815,6 +1853,7 @@ int hwr_sprites_trans_render(const unsigned char *pal8, int filter_linear)
             glDrawElements(GL_TRIANGLES, spr_icount, GL_UNSIGNED_INT, (void *)0);
         }
 
+        glUniform1i(spr_loc_fire, 0);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
         if (gbuf) {
@@ -2446,13 +2485,25 @@ static int beam_init(void)
     return HWR_OK;
 }
 
-/* Draw weapon beams (electric zap / laser) as depth-tested triangles so 3D
- * geometry occludes them. Must run while the scene depth buffer is still intact
- * (after the opaque pass, before the depth-less HUD overlay pass). */
+/* Vertex count of the glow-halo range at the front of the buffer sw_get_beams()
+ * just filled; the rest is the solid core quads. Set by that same call. */
+extern int hwr_beam_halo_verts;
+
+/* Draw weapon beams (electric zap / laser / spark) as depth-tested triangles so
+ * 3D geometry occludes them. Must run while the scene depth buffer is still
+ * intact (after the opaque pass, before the depth-less HUD overlay pass).
+ *
+ * Two passes, different blend modes: the halo range (soft coloured glow, only
+ * present for weapon-effect beams) is additive like every other self-lit glow
+ * in this renderer (fire, headlamp/siren glares) — straight alpha would just
+ * faintly tint the background instead of actually brightening it into a
+ * visible bloom. The core range (the solid line itself, every beam) keeps the
+ * original straight-alpha "replace" look so cosmetic lines with no glow
+ * (razor wire, stasis pod cage) are unaffected. */
 int hwr_beams_render(void)
 {
     const HwrSceneSource *s = hwr_source;
-    int nv;
+    int nv, nhalo, ncore;
     if (!hwr_is_ready() || s == NULL || s->get_beams == NULL)
         return 0;
     nv = s->get_beams(s->ctx, beam_verts, BEAM_MAX_VERTS);
@@ -2460,17 +2511,27 @@ int hwr_beams_render(void)
         return 0;
     if (!beam_ready && beam_init() != HWR_OK)
         return 0;
+    nhalo = hwr_beam_halo_verts;
+    if (nhalo < 0) nhalo = 0;
+    if (nhalo > nv) nhalo = nv;
+    ncore = nv - nhalo;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);          /* beams don't write depth */
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(beam_prog);
     glBindVertexArray(beam_vao);
     glBindBuffer(GL_ARRAY_BUFFER, beam_vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)nv * 7 * sizeof(float),
         beam_verts, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, nv);
+    if (nhalo > 0) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, 0, nhalo);
+    }
+    if (ncore > 0) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, nhalo, ncore);
+    }
     glBindVertexArray(0);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);

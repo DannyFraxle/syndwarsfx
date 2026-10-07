@@ -236,6 +236,13 @@ void hwr_capture_overlay(unsigned char kind, int ax, int dyc, int az,
 struct HwrBeamSeg {
     unsigned char world;
     unsigned char col;
+    unsigned char glow;    /* 0 = cosmetic line (razor wire, stasis pod cage, ...):
+                             * core quad only, no halo.
+                             * 1 = "angular" capsule glow (laser centre line,
+                             * electric zag/plasma/shrapnel trail).
+                             * 2 = circular glow (impact sparks, from both beam
+                             * and gunfire hits) — a round dot, not stretched by
+                             * the segment's own direction/length. */
     short thick;          /* half-thickness in screen pixels (at capture zoom) */
     int a[3], b[3];
 };
@@ -244,7 +251,7 @@ extern int hwr_beam_count;
 /* Append one beam segment (no-op unless the hardware renderer is active).
  * Defined in engindrwlstm_3d.c. */
 void hwr_capture_beam(unsigned char world, unsigned char col, short thick,
-  int ax, int ay, int az, int bx, int by, int bz);
+  int ax, int ay, int az, int bx, int by, int bz, unsigned char glow);
 
 extern short word_1A5834;
 extern short word_1A5836;

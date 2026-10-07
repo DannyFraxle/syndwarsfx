@@ -769,6 +769,17 @@ int draw_rot_object(int cor_dx, int cor_dy, int cor_dz,
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
         cor_dy += waft_table[render_anim_turn & 0x1F];
 
+    /* FX3D: record every dynamic object (vehicle/mgun/rocket/rotor) the build
+     * actually draws this frame, same as draw_object() does for statics, so the
+     * hardware renderer can skip objects the SW build currently has no reason to
+     * draw - e.g. a scripted vehicle flagged TgF2_ExistsOffMap, which build_vehicle()
+     * skips before ever calling here. Keyed by object index. */
+    {
+        int obj_idx = (int)(point_object - game_objects);
+        if (obj_idx >= 0 && obj_idx < (int)(sizeof(hwr_obj_live_mask) * 8))
+            hwr_obj_live_mask[obj_idx >> 3] |= (unsigned char)(1 << (obj_idx & 7));
+    }
+
     object_points_clear_flags(point_object);
 
     compute_normals_light_ratio(point_object->OffsetX, point_object->OffsetY,
@@ -798,6 +809,16 @@ short draw_rot_object2(int cor_dx, int cor_dy, int cor_dz,
   struct SingleObject *point_object, struct Thing *p_thing)
 {
     int bckt_max;
+
+    /* FX3D: same live-mask bookkeeping as draw_rot_object() - build_building()
+     * routes stationary turrets (SubTT_BLD_MGUN) and rotating parts
+     * (SubTT_BLD_MOVN_ROTOR) through here instead, and they use the same
+     * dynamic-object path in sw_get_faces(). */
+    {
+        int obj_idx = (int)(point_object - game_objects);
+        if (obj_idx >= 0 && obj_idx < (int)(sizeof(hwr_obj_live_mask) * 8))
+            hwr_obj_live_mask[obj_idx >> 3] |= (unsigned char)(1 << (obj_idx & 7));
+    }
 
     object_points_in_faces_clear_flags(point_object);
 

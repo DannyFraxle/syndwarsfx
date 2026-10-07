@@ -161,7 +161,7 @@ static void glue_present(void)
                 /* Log once per level (on the first frame after the map changed).
                  * Always dump both fields' stats so we can see which (if any)
                  * carries the baked direction. */
-                if (h.fresh) {
+                if (h.fresh && d.sun_debug) {
                     LOGERR("FX3D sun: map_null=%d floor=%ld | Ambient std=%.1f az=%.0f coh=%.2f | "
                         "Shade std=%.1f az=%.0f coh=%.2f | picked field=%d az=%.1f",
                         h.map_null, h.nfloor,

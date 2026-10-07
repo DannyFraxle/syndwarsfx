@@ -167,6 +167,12 @@ static HwrLightDefaults hwr_defaults = {
     3,              /* texture_scale — used only when texture_filter=xbr */
     1,              /* sprite_edge_aa (alpha-to-coverage on sprite cutouts;
                      * no-op unless the MSAA G-buffer is up) */
+    /* --- fire sprite grade ([fire] section) --- */
+    1,              /* fire_grade_enable */
+    1.0f,           /* fire_hot_sat (extra saturation on the hot core) */
+    0.65f,          /* fire_hot_threshold */
+    0.55f,          /* fire_fade_hi (alpha reaches 1 at this brightness) */
+    1.0f,           /* fire_brightness (faded flame stays full bright) */
 };
 
 static void table_defaults(void)
@@ -192,7 +198,7 @@ void hwr_lights_clear(void)
 }
 
 /* Section ids for the simple line-by-line parser. */
-enum { SEC_NONE = 0, SEC_LIGHTS, SEC_DEFAULTS, SEC_SSAO, SEC_SUN, SEC_CATEGORIES, SEC_SPRITES, SEC_TRANSP, SEC_GLARE, SEC_FIRELIGHT, SEC_PERSUADELIGHT, SEC_RAIN, SEC_FOG, SEC_BULLETTIME, SEC_WATER, SEC_FLOOR, SEC_UPSCALE };
+enum { SEC_NONE = 0, SEC_LIGHTS, SEC_DEFAULTS, SEC_SSAO, SEC_SUN, SEC_CATEGORIES, SEC_SPRITES, SEC_TRANSP, SEC_GLARE, SEC_FIRELIGHT, SEC_PERSUADELIGHT, SEC_RAIN, SEC_FOG, SEC_BULLETTIME, SEC_WATER, SEC_FLOOR, SEC_UPSCALE, SEC_FIRE };
 
 static void parse_floor_line(const char *p)
 {
@@ -599,6 +605,31 @@ static void parse_upscale_line(const char *p)
     }
 }
 
+static void parse_fire_line(const char *p)
+{
+    float fv;
+    int iv;
+    if (sscanf(p, "enable = %d", &iv) == 1) {
+        hwr_defaults.fire_grade_enable = (iv != 0) ? 1 : 0;
+    } else if (sscanf(p, "hot_sat = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        if (fv > 4.0f) fv = 4.0f;
+        hwr_defaults.fire_hot_sat = fv;
+    } else if (sscanf(p, "hot_threshold = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        if (fv > 0.99f) fv = 0.99f;
+        hwr_defaults.fire_hot_threshold = fv;
+    } else if (sscanf(p, "fade_hi = %f", &fv) == 1) {
+        if (fv < 0.01f) fv = 0.01f;
+        if (fv > 1.0f) fv = 1.0f;
+        hwr_defaults.fire_fade_hi = fv;
+    } else if (sscanf(p, "brightness = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        if (fv > 4.0f) fv = 4.0f;
+        hwr_defaults.fire_brightness = fv;
+    }
+}
+
 static void parse_categories_line(const char *p)
 {
     int t, s, c;
@@ -776,6 +807,8 @@ void hwr_lights_load(const char *path)
                 section = SEC_FLOOR;
             else if (strncmp(p, "[upscale]", 9) == 0)
                 section = SEC_UPSCALE;
+            else if (strncmp(p, "[fire]", 6) == 0)
+                section = SEC_FIRE;
             else
                 section = SEC_NONE;
             continue;
@@ -824,6 +857,8 @@ void hwr_lights_load(const char *path)
             parse_floor_line(p);
         } else if (section == SEC_UPSCALE) {
             parse_upscale_line(p);
+        } else if (section == SEC_FIRE) {
+            parse_fire_line(p);
         }
     }
     fclose(f);

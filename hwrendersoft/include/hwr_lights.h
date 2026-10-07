@@ -250,6 +250,14 @@ typedef struct {
                                      outlines stay hard however high AntiAliasing
                                      is set. Needs a multisample G-buffer to do
                                      anything (0 = off, keeps hard pixel edges). */
+    /* Fire sprite grade ([fire] section). Re-grades flame billboards by their
+     * own pixel brightness: saturated hot core, normal mid-tones, then a
+     * transparency fade-out that holds colour at full brightness. */
+    int   fire_grade_enable;    /**< 0 = original look, 1 = graded flames. */
+    float fire_hot_sat;         /**< Extra saturation applied to the hot core (0 = none). */
+    float fire_hot_threshold;   /**< Sprite brightness (0..1) where the hot core starts. */
+    float fire_fade_hi;         /**< Brightness below which alpha fades to 0 (0..1). */
+    float fire_brightness;      /**< Held colour level of the faded flame (1 = full). */
 } HwrLightDefaults;
 
 /** Reset every entry to white (1,1,1) at scale 1.0 and defaults to sane values. */

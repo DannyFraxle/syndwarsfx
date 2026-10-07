@@ -172,6 +172,8 @@ typedef struct {
 #define HWR_BILLBOARD_UNLIT      0x10   /* bypass scene lighting (unlit=1): use for sprites that
                                          * must render at full brightness regardless of shadows/lights
                                          * (e.g. character firing frames with gun-flash overlay). */
+#define HWR_BILLBOARD_FIRE       0x20   /* flame sprite: gets the [fire] colour/fade grade
+                                         * (with TRANSLUCENT|ADDITIVE). */
 
 /** A screen-space coloured quad (four corners in screen pixels, plus an RGBA
  *  colour) for flat-tinted 2D overlay effects (shield-hit spheres, blast rings,

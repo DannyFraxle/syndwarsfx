@@ -5622,6 +5622,15 @@ void process_protect_person(struct Thing *p_person)
                 }
                 p_person->PTarget = p_leadtng->PTarget;
             }
+            else if (p_person->PTarget == p_leadtng->PTarget)
+            {
+                // Lost sight of the leader's target (moved out of range, behind
+                // cover, etc. - not necessarily destroyed). Drop it here so the
+                // trigger-release check below fires the same turn, instead of
+                // leaving this escort holding the trigger on an unseen target
+                // forever (nothing else clears PTarget except TngF_Destroyed).
+                p_person->PTarget = NULL;
+            }
         }
     }
 
