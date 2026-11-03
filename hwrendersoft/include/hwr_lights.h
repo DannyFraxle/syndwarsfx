@@ -258,6 +258,40 @@ typedef struct {
     float fire_hot_threshold;   /**< Sprite brightness (0..1) where the hot core starts. */
     float fire_fade_hi;         /**< Brightness below which alpha fades to 0 (0..1). */
     float fire_brightness;      /**< Held colour level of the faded flame (1 = full). */
+    /* First-person view ([fpv] section). Toggled in-game with F12: the GL
+     * camera is snapped to the controlled agent's head, the mouse turns the
+     * view, and the crosshair at screen centre drives the game's targeting. */
+    float fpv_eye_height;       /**< Eye height above the agent's feet, world Y units (default 190). */
+    float fpv_fov;              /**< Vertical field of view in degrees (default 75). */
+    float fpv_sensitivity;      /**< Mouse look, degrees per mouse count (default 0.15). */
+    int   fpv_invert_y;         /**< 1 = mouse forward looks down. */
+    float fpv_forward_tiles;    /**< Tiles the hidden SW camera is pushed ahead of the agent,
+                                     so the software draw list (sprites, picks) covers
+                                     the view ahead rather than behind (default 6). */
+    float fpv_depth_bias;       /**< World units per SW depth-bias unit in FPV (default 0.05). */
+    float fpv_far;              /**< Far clip distance, world units (default 12000). */
+    float fpv_floor_bias;       /**< World units the floor is pushed back in depth so
+                                     sprites standing on raised ground (pavements)
+                                     keep their feet; the isometric view's equivalent
+                                     is ~448 (HWR_FLOOR_DEPTH_PUSHBACK). Default 300. */
+    float fpv_sprite_lift;      /**< Billboards raised by this many SOURCE sprite pixels:
+                                     the sprite art's feet sit a row below the Thing
+                                     position, which the overhead view never shows.
+                                     Default 1. */
+    float fpv_muzzle_height;    /**< Other shooters' beams start this high above their
+                                     feet, world units (sprite gun positions are drawn
+                                     for the overhead view). Default 130. */
+    float fpv_beam_width;       /**< Beam/glow world-width scale vs the overhead
+                                     look. Default 0.12. */
+    float beam_overhead_scale;  /**< [beams] overhead_scale: width multiplier for weapon
+                                     beams, their glow and the laser body slices in
+                                     the overhead view (cosmetic lines unaffected).
+                                     Default 0.5. */
+    float fpv_fog_start;        /**< First-person rain fog: eye distance (world units)
+                                     where the haze starts. Default 600. */
+    float fpv_fog_end;          /**< ...and where it reaches full density. Default 4500. */
+    float fpv_beam_max_px;      /**< Cap on a beam core's half-width in pixels (the
+                                     glow is capped at 3x this). Default 24. */
 } HwrLightDefaults;
 
 /** Reset every entry to white (1,1,1) at scale 1.0 and defaults to sane values. */

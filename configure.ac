@@ -8,7 +8,7 @@ m4_define([ver_release], [0])
 # Build number is a manually maintained literal, bumped by 1 for every edit made
 # during an agent session (not tied to git commit count, since edits and commits
 # don't correspond 1:1).
-m4_define([ver_build], [5114])
+m4_define([ver_build], [5138])
 
 m4_define([syndwarsfx_version],
       [ver_major.ver_minor.ver_release.ver_build])

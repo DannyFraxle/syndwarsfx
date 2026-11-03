@@ -50,13 +50,23 @@ TbBool hud_show_target_health = false;
  * bracket sprites pre-composited) blended over the 3D scene. variant 0 = person,
  * 1 = vehicle. Filled by draw_target_*, cleared each frame in the FX3D floor
  * gate, consumed by the GL overlay pass. */
-struct HwrTgtBox { short cx, cy, half; unsigned char variant; };
+/* wx/wy/wz/wr (world anchor + world half-size) let the first-person view
+ * re-project the box onto its target. Floats first so the layout is the same
+ * packed or not (mirrored as HwrTgtBoxRec in source_sw.c). */
+struct HwrTgtBox { float wx, wy, wz, wr; short cx, cy, half; unsigned char variant, pad; };
 struct HwrTgtBox hwr_tgtbox_list[64];
 int hwr_tgtbox_count = 0;
 
-static void hwr_record_tgt_box(short cx, short cy, short half, unsigned char variant)
+static void hwr_record_tgt_box(short cx, short cy, short half, unsigned char variant,
+    float wx, float wy, float wz)
 {
     if (hwr_tgtbox_count < (int)(sizeof(hwr_tgtbox_list) / sizeof(hwr_tgtbox_list[0]))) {
+        hwr_tgtbox_list[hwr_tgtbox_count].wx = wx;
+        hwr_tgtbox_list[hwr_tgtbox_count].wy = wy;
+        hwr_tgtbox_list[hwr_tgtbox_count].wz = wz;
+        /* Screen half-extent back to world units at the isometric zoom. */
+        hwr_tgtbox_list[hwr_tgtbox_count].wr =
+          (overall_scale > 0) ? (float)half * 2048.0f / (float)overall_scale : 64.0f;
         hwr_tgtbox_list[hwr_tgtbox_count].cx = cx;
         hwr_tgtbox_list[hwr_tgtbox_count].cy = cy;
         hwr_tgtbox_list[hwr_tgtbox_count].half = half;
@@ -185,7 +195,10 @@ void draw_target_person(struct Thing *p_person, uint radius)
      * tile transparently over the 3D (variant 0 = person). */
     if (hwrender_active()) {
         int half = radius + pop1_sprites[84].SWidth;
-        hwr_record_tgt_box(ep.pp.X, ep.pp.Y, (short)half, 0);
+        hwr_record_tgt_box(ep.pp.X, ep.pp.Y, (short)half, 0,
+          (float)PRCCOORD_TO_MAPCOORD(p_person->X),
+          (float)(PRCCOORD_TO_YCOORD(p_person->Y) + 120),
+          (float)PRCCOORD_TO_MAPCOORD(p_person->Z));
         return;
     }
 
@@ -238,7 +251,9 @@ void draw_target_vehicle(struct Thing *p_vehicle)
     /* Under FX3D: record the box (variant 1 = vehicle). */
     if (hwrender_active()) {
         int half = r + pop1_sprites[84].SWidth;
-        hwr_record_tgt_box(sp.X, sp.Y, (short)half, 1);
+        hwr_record_tgt_box(sp.X, sp.Y, (short)half, 1,
+          (float)(p_vehicle->X >> 8), (float)(8 * (p_vehicle->Y >> 8)),
+          (float)(p_vehicle->Z >> 8));
         return;
     }
 

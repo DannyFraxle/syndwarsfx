@@ -165,6 +165,7 @@
 #include "wadfile.h"
 #include "weapon.h"
 #include "wrcities.h"
+#include "fpv.h"
 
 /** Expected sizes for font DAT/TAB files for resolution 320x200.
  * Each file has 205 sprites, TAB has 6 bytes per entry, DAT varies to use empirical value.
@@ -1821,6 +1822,13 @@ ubyte game_graphics_inputs(void)
         did_inp |= GINPUT_DIRECT;
     }
 
+    if (is_key_pressed(KC_F12, KMod_DONTCARE))
+    {
+        clear_key_pressed(KC_F12);
+        fpv_toggle();
+        did_inp |= GINPUT_DIRECT;
+    }
+
     return did_inp;
 }
 
@@ -3220,8 +3228,10 @@ void show_game_engine(void)
 
     compute_scanner_zoom();
     camera_apply_velocity();
+    fpv_prepare_engine_view();
     prepare_drawlist();
     prepare_mouse_on_map();
+    fpv_after_mouse_on_map();
     process_engine_unk3();
 }
 
@@ -4738,7 +4748,25 @@ void do_rotate_map(void)
     engn_cam_yaw_vel = new_cam_yaw_vel;
 }
 
+static ubyte process_mouse_inputs_body(void);
+
 ubyte process_mouse_inputs(void)
+{
+    ubyte did_inp;
+    TbBool swapped;
+
+    // First-person view: the left button fires and the right one walks / uses,
+    // so present the buttons swapped to the original handling below.
+    swapped = fpv_active;
+    if (swapped)
+        fpv_swap_mouse_buttons();
+    did_inp = process_mouse_inputs_body();
+    if (swapped)
+        fpv_swap_mouse_buttons();
+    return did_inp;
+}
+
+static ubyte process_mouse_inputs_body(void)
 {
 #if 0
     int ret;
@@ -4762,10 +4790,15 @@ ubyte process_mouse_inputs(void)
         user_input_control_flags_clear(local_player_no, mouser, UInpCtrF_RBtnDown);
     if ((ingame.DisplayMode != DpM_ENGINEPLY) && (ingame.DisplayMode != DpM_UNKN_3B))
         return did_inp;
-    did_inp |= process_panel_state();
+    // In first-person view the mouse is captured and stands on the crosshair
+    // target, so clicks go to the world, never to the panels.
+    fpv_apply_mouse();
+    if (!fpv_active)
+        did_inp |= process_panel_state();
     if ((did_inp & GINPUT_PACKET) != 0)
         return did_inp;
-    if (lbDisplay.LeftButton || lbDisplay.RightButton || lbDisplay.MLeftButton || lbDisplay.MRightButton)
+    if (!fpv_active &&
+      (lbDisplay.LeftButton || lbDisplay.RightButton || lbDisplay.MLeftButton || lbDisplay.MRightButton))
     {
         did_inp = check_panel_button();
         if ((did_inp & GINPUT_PACKET) != 0)
@@ -4852,7 +4885,9 @@ ubyte process_mouse_inputs(void)
         {
             ushort ctlmode;
             ctlmode = user_input_control_mode_get(local_player_no, 0);
-            if (ctlmode != UInpCtr_Mouse)
+            // First-person view keeps keyboard control; the click walks to
+            // the crosshair point instead of switching back to mouse control.
+            if ((ctlmode != UInpCtr_Mouse) && !fpv_active)
             {
                 do_change_mouse(8);
                 build_packet(p_pckt, PAct_CONTROL_MODE, 1, 0, 0, 0);
@@ -4951,7 +4986,23 @@ ubyte process_mouse_inputs(void)
     if (lbDisplay.MRightButton && !user_input_control_flags_check(local_player_no, mouser, UInpCtrF_RBtnDown))
     {
         p_pckt = &packets[local_player_no];
-        map_y = (alt_at_point(mouse_map_x, mouse_map_z) >> 8) + 20;
+        // First-person: aim at the crosshair's height, not just above the ground.
+        map_y = fpv_aim_map_y((alt_at_point(mouse_map_x, mouse_map_z) >> 8) + 20);
+        // First-person, firing while a movement key is held: keyboard control
+        // only moves while a step packet arrives every turn, and each turn has
+        // one packet. Every other turn, skip the aim packet and let the
+        // keyboard step through instead. Its trigger flag keeps the weapon
+        // firing (and charging) at the aimed person; a shot at a ground or
+        // wall point keeps its target in VX/VZ, which the step overwrites, so
+        // those fire on the aim turns only.
+        if (fpv_active && (gameturn & 1) &&
+          (is_gamekey_kbd_pressed(GKey_UP) || is_gamekey_kbd_pressed(GKey_DOWN) ||
+           is_gamekey_kbd_pressed(GKey_LEFT) || is_gamekey_kbd_pressed(GKey_RIGHT)))
+        {
+            if ((p_locplayer->TargetType != 3) && (p_locplayer->field_102 > 0))
+                p_locplayer->UserInput[mouser].Bits |= SpUIn_DoTrigger;
+            return did_inp;
+        }
         if (p_locplayer->TargetType == 3)
         {
             my_build_packet(p_pckt, PAct_SHOOT_AT_FACE_POINT, dcthing,
@@ -5270,7 +5321,11 @@ ubyte do_user_interface(void)
     {
         if (is_gamekey_pressed(GKey_PAUSE))
         {
-            if (pause_screen_handle()) {
+            TbBool quit;
+            fpv_set_mouse_held(true);
+            quit = pause_screen_handle();
+            fpv_set_mouse_held(false);
+            if (quit) {
                 return GINPUT_EXIT;
             }
         }

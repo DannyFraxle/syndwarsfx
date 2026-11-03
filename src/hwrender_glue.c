@@ -14,6 +14,7 @@
  */
 /******************************************************************************/
 #include "hwrender_glue.h"
+#include "fpv.h"
 
 /* The hardware renderer is enabled by default. The --hwrender CLI flag is
  * retained for backward compatibility but is no longer required. */
@@ -149,6 +150,14 @@ static void glue_present(void)
         {
             HwrLightDefaults d = hwr_lights_defaults();
             int dw = 0, dh = 0;
+            fpv_present_update();
+            /* SSAO, the water reflections and the rain fog all take the
+             * first-person camera (hwr_ssao_set_fpv, fed from the floor pass).
+             * The fog's ramp is an eye distance there, so it has its own. */
+            if (fpv_active) {
+                d.fog_start = d.fpv_fog_start;
+                d.fog_end = d.fpv_fog_end;
+            }
             hwr_drawable_size(&dw, &dh);
             /* Per-level sun direction: when auto_azimuth is on, replace the ini
              * bearing with the angle derived from this level's baked SW floor
@@ -223,6 +232,23 @@ static void glue_present(void)
                 }
             }
             hwr_ssao_blit_depth();           /* scene depth -> back buffer for beams */
+            if (fpv_active) {
+                /* What is under the crosshair, for the game's targeting.
+                 * Prefer the G-buffer world position: the depth buffer holds
+                 * the floor pushed back by [fpv] floor_bias, so unprojecting
+                 * it would aim beyond the real ground point. */
+                float wp[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                if (hwr_ssao_read_world_pos(0.5f, 0.5f, wp)) {
+                    if (wp[0] != 0.0f || wp[1] != 0.0f || wp[2] != 0.0f)
+                        fpv_set_centre_world(wp);
+                    else
+                        fpv_set_centre_depth(1.0f, 0);   /* sky */
+                } else {
+                    float dep = 1.0f;
+                    int ok = hwr_fpv_centre_depth(&dep);
+                    fpv_set_centre_depth(dep, ok);
+                }
+            }
             hwr_beams_render();              /* depth-tested weapon beams (zap/laser) */
             hwr_overlay_render();            /* screen-space tinted overlays (shield/blast) */
             {
@@ -266,6 +292,7 @@ static void glue_present(void)
                 w, h, w, pal, HWR_KEY_INDEX);
         }
     } else {
+        fpv_disable();
         /* Menus / non-engine screens: plain full blit. */
         hwr_present_indexed((const unsigned char *)lbDisplay.WScreen, w, h, w,
             pal);
@@ -278,6 +305,8 @@ static void glue_present(void)
 extern int engine_hwr_suppress_sprites;
 /* Declaration from libswrender for the SW rain-suppression gate. */
 extern int engine_hwr_suppress_rain;
+/* Declaration from libswrender for the first-person SW draw gate. */
+extern int engine_hwr_fpv;
 /* Target-box list (hud_target.c); cleared per frame, refilled during HUD draw,
  * consumed by the GL overlay pass. */
 extern int hwr_tgtbox_count;
@@ -301,6 +330,7 @@ TbBool hwrender_floor_gate(void)
     engine_hwr_suppress_rain = 0;
     hwr_tgtbox_count = 0;
     hwr_pause_box_count = 0;
+    engine_hwr_fpv = 0;
     if (!hwrender_active())
         return false;
     w = lbDisplay.GraphicsScreenWidth;
@@ -308,6 +338,8 @@ TbBool hwrender_floor_gate(void)
     /* Snapshot the engine camera now, while the projection globals are valid for
      * the floor (later BAT/billboard sub-renders overwrite them). */
     hwr_sw_capture();
+    fpv_capture_turn();
+    engine_hwr_fpv = fpv_active;
     if (lbDisplay.WScreen != NULL && w > 0 && h > 0) {
         /* Fill the engine framebuffer with the key; SW objects/sprites/HUD draw
          * over it, the 3D floor shows through it at present time. */

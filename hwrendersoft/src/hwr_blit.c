@@ -451,15 +451,26 @@ static const char *fog_frag_src =
     "uniform float uDensity;       // max fog opacity, 0..1\n"
     "uniform float uStart, uEnd;   // view-depth ramp (uHasPos == 1)\n"
     "uniform float uScrStart, uScrEnd; // screen-Y ramp, 0 = top (uHasPos == 0)\n"
+    "uniform int   uFpv;           // 1 = first-person: fog by distance from uEye\n"
+    "uniform vec3  uEye;\n"
     "void main(){\n"
     "    vec2 uv = gl_FragCoord.xy / uResolution;\n"
     "    float t;\n"
     "    if (uHasPos == 1) {\n"
     "        vec4 pw = texture(uPosition, uv);\n"
-    "        if (dot(pw.xyz, pw.xyz) < 1.0)\n"
-    "            discard;                       // background / no geometry\n"
-    "        float d = dot(pw.xyz - uCtr, uViewDir);   // 0 at screen centre\n"
-    "        t = clamp((d - uStart) / max(uEnd - uStart, 1.0), 0.0, 1.0);\n"
+    "        if (dot(pw.xyz, pw.xyz) < 1.0) {\n"
+    "            // Background / no geometry. First-person looks out at it\n"
+    "            // (the sky, and the void past the drawn area): fill it with\n"
+    "            // the haze. The overhead view keeps its map edge clear.\n"
+    "            if (uFpv != 1) discard;\n"
+    "            t = 1.0;\n"
+    "        } else {\n"
+    "            // Overhead: view depth, 0 at screen centre. First-person: plain\n"
+    "            // distance from the eye, so the haze holds still as you turn.\n"
+    "            float d = (uFpv == 1) ? length(pw.xyz - uEye)\n"
+    "                                  : dot(pw.xyz - uCtr, uViewDir);\n"
+    "            t = clamp((d - uStart) / max(uEnd - uStart, 1.0), 0.0, 1.0);\n"
+    "        }\n"
     "    } else {\n"
     "        float sy = 1.0 - uv.y;             // 0 = top of screen\n"
     "        t = 1.0 - smoothstep(uScrStart, uScrEnd, sy);\n"
@@ -608,6 +619,13 @@ void hwr_fog_render(void)
     glUniform1f(fog_loc_end, fog_end);
     glUniform1f(fog_loc_scrstart, fog_scr_start);
     glUniform1f(fog_loc_scrend, fog_scr_end);
+    {
+        float eye[3];
+        int fpv = hwr_ssao_fpv_eye(eye);
+        glUniform1i(glGetUniformLocation(fog_prog, "uFpv"), fpv);
+        if (fpv)
+            glUniform3fv(glGetUniformLocation(fog_prog, "uEye"), 1, eye);
+    }
 
     glBindVertexArray(fog_vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);

@@ -55,6 +55,7 @@
 #include "thing_ovmous.h"
 #include "tngcolisn.h"
 #include "tngobjdrw.h"
+#include "fpv.h"
 /******************************************************************************/
 
 struct Range {
@@ -1157,6 +1158,7 @@ void engine_draw_whole_screen_top_down(void)
             draw_explode();
         draw_screen();
         draw_hud(p_locplayer->DirectControl[0]);
+        fpv_draw_crosshair();
         if (in_network_game)
             draw_engine_net_text();
         if (debug_hud_collision)

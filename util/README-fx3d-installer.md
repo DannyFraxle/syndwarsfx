@@ -111,12 +111,16 @@ cd release && make pkg-dist && make pkg-copyover
 ```
 
 That writes `pkg_dist/SyndWarsFX-fx3d-<version>-<date>.zip`, containing a single top-level
-folder with `syndwarsfx3d.exe`, the runtime DLLs, `conf/fx3d.ini`, `language/`, the licence
-files, a short `INSTALL.txt` and `README-FX3D.md` (a copy of `docs/FX3D-Setup-Guide.md`).
-The user unpacks it and copies the contents into their existing game folder.
+folder with `syndwarsfx3d.exe`, the runtime DLLs, `conf/fx3d.ini`, `conf/panel*.ini`,
+`conf/pop*.ini`, `language/`, the licence files, a short `INSTALL.txt` and `README-FX3D.md`
+(a copy of `docs/FX3D-Setup-Guide.md`). The user unpacks it and copies the contents into
+their existing game folder.
 
-**`conf/` holds fx3d.ini and nothing else.** The rest of `conf/` — `rules.ini`,
-`miss*.ini`, `weapons.ini`, `panel*.ini`, `people.ini`, `cities.ini`, `cybmods.ini`,
+**`conf/` holds fx3d.ini and the panel layouts, nothing else.** The panel layouts have to
+match the executable: after the upstream panel rework the scanner is its own
+`Type = Scanner` entry, and a pre-rework `panel0-0.ini` gives no minimap at all. They carry
+no player preferences, so replacing them is safe. The rest of `conf/` — `rules.ini`,
+`miss*.ini`, `weapons.ini`, `people.ini`, `cities.ini`, `cybmods.ini`,
 `midipats.cfg`, `Tone_000/` — belongs to the base 2D installation the package is copied
 over. Most are identical to upstream, but `conf/rules.ini` on this branch carries whatever
 the person building it had set locally (zoom limits, ShowTargetHealth, research and revenue

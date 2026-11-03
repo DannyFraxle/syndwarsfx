@@ -216,6 +216,7 @@ typedef GLenum (HWR_APIENTRY *PFN_glCheckFramebufferStatus)(GLenum);
 typedef void   (HWR_APIENTRY *PFN_glDrawBuffers)(GLsizei, const GLenum *);
 typedef void   (HWR_APIENTRY *PFN_glDrawBuffer)(GLenum);
 typedef void   (HWR_APIENTRY *PFN_glReadBuffer)(GLenum);
+typedef void   (HWR_APIENTRY *PFN_glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
 typedef void   (HWR_APIENTRY *PFN_glPolygonOffset)(GLfloat, GLfloat);
 typedef void   (HWR_APIENTRY *PFN_glGenRenderbuffers)(GLsizei, GLuint *);
 typedef void   (HWR_APIENTRY *PFN_glDeleteRenderbuffers)(GLsizei, const GLuint *);

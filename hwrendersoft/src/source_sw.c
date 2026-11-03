@@ -382,6 +382,25 @@ static struct HwrCamSnap {
  * from snap_prev to snap for the frame being presented. */
 extern float g_interp_alpha;
 
+/* First-person view state, owned by the game side (src/fpv.c). fpv_get_view()
+ * returns nonzero while the view is active and fills the interpolated eye
+ * position (world units, same frame as the floor/faces), yaw/pitch in radians
+ * (forward = (sin yaw * cos pitch, sin pitch, cos yaw * cos pitch), matching
+ * the engine's camera angle convention) and the vertical FOV in degrees.
+ * fpv_hidden_thing is the agent whose eyes we look through, so its own sprite
+ * is left out instead of filling the screen. */
+extern int fpv_get_view(float eye[3], float *yaw, float *pitch, float *fov_deg);
+extern int fpv_hidden_thing;
+extern int fpv_active;
+extern float fpv_hit_flash;
+
+/* First-person: static objects the SW build has drawn at least once since the
+ * view was switched on. The hidden SW camera sits ahead of the agent, so
+ * buildings beside or just behind the eye drop out of its traversal (and so
+ * out of hwr_obj_live_mask) while still in plain view. */
+static unsigned char hwr_obj_seen_mask[8192];
+static int hwr_obj_seen_fpv = 0;
+
 /* Floor/face tile culling window: sw_get_floor/sw_get_faces/emit_floor_damage_
  * decals build their tile batch once per capture (16Hz), sized ra+2/rb+2 tiles
  * around the camera. But the RENDER camera (sw_get_camera) is interpolated
@@ -565,7 +584,7 @@ extern struct HwrPhwoar    phwoar[1024];
 
 /* Target boxes recorded by the HUD (hud_target.c): screen centre + half-extent +
  * bracket-set variant (0 person, 1 vehicle). Drawn as a translucent box tile. */
-struct HwrTgtBoxRec { int16_t cx, cy, half; uint8_t variant; };
+struct HwrTgtBoxRec { float wx, wy, wz, wr; int16_t cx, cy, half; uint8_t variant, pad; };
 extern struct HwrTgtBoxRec hwr_tgtbox_list[64];
 extern int hwr_tgtbox_count;
 /* Pause popup box fills (fepause.c): each entry is a screen rect + palette
@@ -1322,6 +1341,9 @@ static void hwr_sw_collect_overlays(void)
 {
     unsigned short i;
     hwr_collected_overlay_count = 0;
+    /* First-person: these are isometric screen-space slices/discs. */
+    if (fpv_active)
+        return;
     if (game_draw_list == NULL || game_special_obj_faces4 == NULL ||
         game_screen_point_pool == NULL)
         return;
@@ -1355,10 +1377,22 @@ static void hwr_sw_collect_overlays(void)
              * (the "shaded triangles" corruption). Remap to perimeter order
              * start+ -> end+ -> end- -> start- here instead. */
             static const int perim[4] = { 0, 2, 3, 1 };
+            float lx[4], ly[4], ws = hwr_lights_defaults().beam_overhead_scale;
             for (k = 0; k < 4; k++) {
-                struct HwrSpecialPoint *sp = &game_screen_point_pool[(uint16_t)fc->PointNo[perim[k]]];
-                q->x[k] = (float)sp->X;
-                q->y[k] = (float)sp->Y;
+                struct HwrSpecialPoint *sp = &game_screen_point_pool[(uint16_t)fc->PointNo[k]];
+                lx[k] = (float)sp->X;
+                ly[k] = (float)sp->Y;
+            }
+            /* [beams] overhead_scale: narrow the slice about its centreline -
+             * ladder pairs (0,1) and (2,3) are the two edges at each end. */
+            for (k = 0; k < 4; k += 2) {
+                float mx = 0.5f * (lx[k] + lx[k + 1]), my = 0.5f * (ly[k] + ly[k + 1]);
+                lx[k] = mx + (lx[k] - mx) * ws;     ly[k] = my + (ly[k] - my) * ws;
+                lx[k + 1] = mx + (lx[k + 1] - mx) * ws; ly[k + 1] = my + (ly[k + 1] - my) * ws;
+            }
+            for (k = 0; k < 4; k++) {
+                q->x[k] = lx[perim[k]];
+                q->y[k] = ly[perim[k]];
             }
         } else {
             for (k = 0; k < 4; k++) {
@@ -1717,6 +1751,10 @@ void hwr_sw_collect_sprites(void)
                  * would incorrectly set NOSHADOW and suppress blob shadows. */
                 int is_person = (itm->Type == HWR_DI_SFrmPersV
                               || itm->Type == HWR_DI_SFrmPersB);
+                /* First-person: we are looking out of this agent's eyes. */
+                if (thing && fpv_hidden_thing != 0
+                  && thing->ThingOffset == fpv_hidden_thing)
+                    continue;
                 int is_emitter = (!is_person && thing && thing->U_LightHead > 0);
                 /* State sits at the same offset in struct Thing and SimpleThing
                  * (shared prefix), so it's safe to read here even for persons
@@ -3018,6 +3056,48 @@ void hwr_sw_sun_hint(HwrSunHint *out)
     }
 }
 
+/* Fill the first-person matrices: a plain look-at view from the eye along
+ * (yaw, pitch) and a GL perspective projection. Right/up/forward line up with
+ * the isometric camera's screen-right / screen-up / depth axes (fa, fc, fb in
+ * transform_shpoint), so the first-person image is not mirrored relative to
+ * the normal view. Matrices are column-major. */
+static void hwr_fpv_build(HwrCamera *c, const float eye[3], float yaw,
+    float pitch, float fov_deg)
+{
+    float sy = sinf(yaw), cy = cosf(yaw), sp = sinf(pitch), cp = cosf(pitch);
+    float F[3], R[3], U[3];
+    float *v = c->fpv_view, *p = c->fpv_proj;
+    float znear = 8.0f, zfar = hwr_lights_defaults().fpv_far;
+    float aspect = (c->centre_y > 0.0f) ? c->centre_x / c->centre_y : 4.0f / 3.0f;
+    float f = 1.0f / tanf(fov_deg * 0.5f * 3.14159265f / 180.0f);
+    int i;
+
+    F[0] = sy * cp; F[1] = sp;   F[2] = cy * cp;
+    R[0] = cy;      R[1] = 0.0f; R[2] = -sy;
+    U[0] = F[1] * R[2] - F[2] * R[1];
+    U[1] = F[2] * R[0] - F[0] * R[2];
+    U[2] = F[0] * R[1] - F[1] * R[0];
+
+    for (i = 0; i < 16; i++) { v[i] = 0.0f; p[i] = 0.0f; }
+    v[0] = R[0];  v[4] = R[1];  v[8]  = R[2];
+    v[1] = U[0];  v[5] = U[1];  v[9]  = U[2];
+    v[2] = -F[0]; v[6] = -F[1]; v[10] = -F[2];
+    v[12] = -(R[0] * eye[0] + R[1] * eye[1] + R[2] * eye[2]);
+    v[13] = -(U[0] * eye[0] + U[1] * eye[1] + U[2] * eye[2]);
+    v[14] =  (F[0] * eye[0] + F[1] * eye[1] + F[2] * eye[2]);
+    v[15] = 1.0f;
+
+    p[0]  = f / aspect;
+    p[5]  = f;
+    p[10] = (zfar + znear) / (znear - zfar);
+    p[11] = -1.0f;
+    p[14] = 2.0f * zfar * znear / (znear - zfar);
+
+    c->fpv_right[0] = R[0]; c->fpv_right[1] = R[1]; c->fpv_right[2] = R[2];
+    c->fpv_eye[0] = eye[0]; c->fpv_eye[1] = eye[1]; c->fpv_eye[2] = eye[2];
+    c->fpv = 1;
+}
+
 static int sw_get_camera(void *ctx, HwrCamera *out)
 {
     /* Hand the shader the raw projection factors so it can reproduce
@@ -3072,6 +3152,12 @@ static int sw_get_camera(void *ctx, HwrCamera *out)
         r = (r ? r + 2 : 24);
         out->world_half = (float)(r << 8);   /* tiles -> world units (tile<<8) */
     }
+    out->fpv = 0;
+    {
+        float eye[3], yaw, pitch, fov;
+        if (fpv_get_view(eye, &yaw, &pitch, &fov))
+            hwr_fpv_build(out, eye, yaw, pitch, fov);
+    }
     return 0;
 }
 
@@ -3087,6 +3173,10 @@ static int sw_get_floor(void *ctx, HwrGeometryBatch *out)
     }
     if (game_my_big_map == NULL || game_textures == NULL || out == NULL || !snap.valid)
         return 0;
+
+    if (fpv_active && !hwr_obj_seen_fpv)
+        memset(hwr_obj_seen_mask, 0, sizeof(hwr_obj_seen_mask));
+    hwr_obj_seen_fpv = fpv_active;
 
     sn_update_amb_mean();   /* refresh the baked-shade normalisation for this level */
 
@@ -3935,8 +4025,22 @@ static int sw_get_faces(void *ctx, HwrGeometryBatch *out)
              * Destroyed/collapsed buildings stay in game_objects[] but are no
              * longer traversed by the SW build (draw_object), so their live bit
              * is clear — skip them so GL doesn't render a building SW removed. */
-            if (!((hwr_obj_live_mask[o >> 3] >> (o & 7)) & 1))
-                continue;
+            if ((hwr_obj_live_mask[o >> 3] >> (o & 7)) & 1) {
+                hwr_obj_seen_mask[o >> 3] |= (unsigned char)(1 << (o & 7));
+            } else {
+                /* First-person: keep a building SW drew earlier this session
+                 * as long as it still stands (collapse retypes its Thing, so a
+                 * destroyed one still drops out). */
+                const struct HwrThingMini *bth = NULL;
+                if (!fpv_active || !((hwr_obj_seen_mask[o >> 3] >> (o & 7)) & 1))
+                    continue;
+                if (obj->ThingNo > 0)
+                    bth = (const struct HwrThingMini *)(things +
+                        (int)(uint16_t)obj->ThingNo * HWR_THING_SIZEOF);
+                if (bth != NULL &&
+                    (bth->Type != HWR_TT_BUILDING || (bth->Flag & 0x0002u)))
+                    continue;   /* gone, or TngF_Destroyed */
+            }
             if (mtx < x0 || mtx > x1 || mtz < z0 || mtz > z1)
                 continue;
             obj_tx = (int)(uint16_t)obj->MapX;
@@ -5429,6 +5533,32 @@ static void hwr_ovreq_project(const HwrCamera *cam, int dxc, int dyc, int dzc,
     float sca_x = cam->scale * fctr_a;
     float sca_y = cam->scale * fctr_c;
     float scr_shx, scr_shy;
+    if (cam->fpv) {
+        /* First-person: rebuild the world point (dyc is relative to the
+         * camera's 8*yc, like the SW enlist) and run it through the real
+         * projection. out_scrd becomes NDC z * 65536 so the beam pass's
+         * d/65536 depth lands on the same depth-buffer scale as the scene.
+         * Points behind the eye are pushed far off screen. */
+        const float *v = cam->fpv_view, *p = cam->fpv_proj;
+        float wx = cam->cx + (float)dxc, wy = cam->cy8 + (float)dyc;
+        float wz = cam->cz + (float)dzc;
+        float ex = v[0] * wx + v[4] * wy + v[8]  * wz + v[12];
+        float ey = v[1] * wx + v[5] * wy + v[9]  * wz + v[13];
+        float ez = v[2] * wx + v[6] * wy + v[10] * wz + v[14];
+        float cw = -ez;
+        if (cw < 1.0f) {
+            *out_x = -100000.0f;
+            *out_y = -100000.0f;
+            if (out_scrd)
+                *out_scrd = 65536.0f;
+            return;
+        }
+        *out_x = cam->centre_x * (1.0f + p[0] * ex / cw);
+        *out_y = cam->centre_y * (1.0f - p[5] * ey / cw);
+        if (out_scrd)
+            *out_scrd = 65536.0f * (p[10] * ez + p[14]) / cw;
+        return;
+    }
     if (cam->perspective == 5 && scr_d > (float)(0x4000 / 16))
         scr_d = 16384.0f * scr_d / (scr_d + 16384.0f);
     scr_shx = sca_x / 2048.0f;
@@ -5655,8 +5785,170 @@ static int hwr_emit_overlay_reqs(HwrOverlayQuad *out, int n, int max)
  * blend modes — see the comment there. */
 int hwr_beam_halo_verts = 0;
 
+/* First-person: project a world beam's two ends for the beam pass, clipping
+ * the segment to just in front of the eye first - a beam starting at our own
+ * gun begins beside the camera, and an end at or behind it projects to
+ * nonsense (it streaked across the screen like a flat overlay). Also returns
+ * each end's pixels-per-world-unit, so widths shrink with distance the way
+ * real geometry does. Returns 0 if the whole segment is behind the eye. */
+/* Weapon beams start at the shooter's gun, which sits inside its flat
+ * billboard and can be hidden by it. Our own shots (start under the eye)
+ * leave from in front of the camera, low and to the right like a held gun;
+ * anyone else's from just in front of their sprite, at [fpv] muzzle_height
+ * when the capture was taken at the feet (world == 2). */
+static void hwr_fpv_beam_start(const HwrCamera *cam, const struct HwrBeamSeg *b,
+    float A[3])
+{
+    const float *v = cam->fpv_view;
+    const float *e = cam->fpv_eye;
+    float R[3], U[3], F[3], hx, hz;
+    int k;
+    R[0] = v[0]; R[1] = v[4]; R[2] = v[8];
+    U[0] = v[1]; U[1] = v[5]; U[2] = v[9];
+    F[0] = -v[2]; F[1] = -v[6]; F[2] = -v[10];
+    hx = A[0] - e[0];
+    hz = A[2] - e[2];
+    if (hx * hx + hz * hz < 96.0f * 96.0f) {
+        for (k = 0; k < 3; k++)
+            A[k] = e[k] + F[k] * 80.0f + R[k] * 16.0f - U[k] * 30.0f;
+    } else {
+        float dx, dy, dz, dl;
+        if (b->world == 2)
+            A[1] += hwr_lights_defaults().fpv_muzzle_height;
+        dx = e[0] - A[0]; dy = e[1] - A[1]; dz = e[2] - A[2];
+        dl = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dl > 48.0f) {
+            A[0] += dx / dl * 24.0f;
+            A[1] += dy / dl * 24.0f;
+            A[2] += dz / dl * 24.0f;
+        }
+    }
+}
+
+static int hwr_fpv_beam_ends(const HwrCamera *cam, const struct HwrBeamSeg *b,
+    float *x1, float *y1, float *d1, float *s1,
+    float *x2, float *y2, float *d2, float *s2)
+{
+    const float wmin = 16.0f;
+    const float *v = cam->fpv_view, *p = cam->fpv_proj;
+    float A[3], B[3], ea[3], eb[3], wa, wb;
+    int k;
+
+    A[0] = (float)b->a[0]; A[1] = cam->cy8 + (float)b->a[1]; A[2] = (float)b->a[2];
+    B[0] = (float)b->b[0]; B[1] = cam->cy8 + (float)b->b[1]; B[2] = (float)b->b[2];
+    if (b->glow == 1)
+        hwr_fpv_beam_start(cam, b, A);
+    for (k = 0; k < 3; k++) {
+        ea[k] = v[k] * A[0] + v[4 + k] * A[1] + v[8 + k] * A[2] + v[12 + k];
+        eb[k] = v[k] * B[0] + v[4 + k] * B[1] + v[8 + k] * B[2] + v[12 + k];
+    }
+    wa = -ea[2];
+    wb = -eb[2];
+    if (wa < wmin && wb < wmin)
+        return 0;
+    if (wa < wmin) {
+        float t = (wmin - wa) / (wb - wa);
+        for (k = 0; k < 3; k++) ea[k] += (eb[k] - ea[k]) * t;
+        wa = wmin;
+    } else if (wb < wmin) {
+        float t = (wmin - wb) / (wa - wb);
+        for (k = 0; k < 3; k++) eb[k] += (ea[k] - eb[k]) * t;
+        wb = wmin;
+    }
+    *x1 = cam->centre_x * (1.0f + p[0] * ea[0] / wa);
+    *y1 = cam->centre_y * (1.0f - p[5] * ea[1] / wa);
+    *d1 = 65536.0f * (p[10] * ea[2] + p[14]) / wa;
+    *s1 = p[5] * cam->centre_y / wa;
+    *x2 = cam->centre_x * (1.0f + p[0] * eb[0] / wb);
+    *y2 = cam->centre_y * (1.0f - p[5] * eb[1] / wb);
+    *d2 = 65536.0f * (p[10] * eb[2] + p[14]) / wb;
+    *s2 = p[5] * cam->centre_y / wb;
+    return 1;
+}
+
+/* Isometric perspective mode (game_perspective 5) shrinks everything by
+ * (16384 - scrd)/16384 with view depth (transform_shpoint); apply the same to a
+ * world beam's width at each end, so beams taper with distance like the floor
+ * and sprites do. d is the warped scrd hwr_ovreq_project returns. */
+static float hwr_iso_beam_scale(const HwrCamera *cam, float d)
+{
+    float f;
+    if (cam->perspective != 5)
+        return 1.0f;
+    f = (16384.0f - d) / 16384.0f;
+    if (f < 0.05f) f = 0.05f;
+    if (f > 4.0f) f = 4.0f;
+    return f;
+}
+
+/* First-person: the beam list with each electric bolt (glow 3, captured by
+ * build_laser_elec) expanded into a jittered zig-zag of short world segments
+ * (glow 4: drawn as a capsule like glow 1, but already placed - no muzzle
+ * adjustment). Re-jittered every ~40 ms so the bolt crackles. */
+#define HWR_FPV_BOLT_PIECES 10
+static struct HwrBeamSeg hwr_fpv_beam_buf[HWR_BEAM_MAX * 2];
+
+static int hwr_fpv_expand_beams(const HwrCamera *cam)
+{
+    const int cap = (int)(sizeof(hwr_fpv_beam_buf) / sizeof(hwr_fpv_beam_buf[0]));
+    int i, n = 0;
+    uint32_t seed = (uint32_t)(SDL_GetTicks() / 40u) * 2654435761u;
+    for (i = 0; i < hwr_beam_count; i++) {
+        const struct HwrBeamSeg *b = &hwr_beam_list[i];
+        float A[3], B[3], d[3], p1[3], p2[3], len, amp, prev[3], pl;
+        int k, j;
+        if (b->glow != 3) {
+            if (n < cap)
+                hwr_fpv_beam_buf[n++] = *b;
+            continue;
+        }
+        if (n + HWR_FPV_BOLT_PIECES > cap)
+            break;
+        A[0] = (float)b->a[0]; A[1] = cam->cy8 + (float)b->a[1]; A[2] = (float)b->a[2];
+        B[0] = (float)b->b[0]; B[1] = cam->cy8 + (float)b->b[1]; B[2] = (float)b->b[2];
+        hwr_fpv_beam_start(cam, b, A);
+        for (k = 0; k < 3; k++) d[k] = B[k] - A[k];
+        len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len < 1.0f)
+            continue;
+        for (k = 0; k < 3; k++) d[k] /= len;
+        /* p1 = horizontal across the bolt, p2 = d x p1 */
+        p1[0] = -d[2]; p1[1] = 0.0f; p1[2] = d[0];
+        pl = sqrtf(p1[0] * p1[0] + p1[2] * p1[2]);
+        if (pl < 1e-3f) { p1[0] = 1.0f; p1[2] = 0.0f; pl = 1.0f; }
+        p1[0] /= pl; p1[2] /= pl;
+        p2[0] = d[1] * p1[2] - d[2] * p1[1];
+        p2[1] = d[2] * p1[0] - d[0] * p1[2];
+        p2[2] = d[0] * p1[1] - d[1] * p1[0];
+        amp = len * 0.06f;
+        if (amp > 40.0f) amp = 40.0f;
+        for (k = 0; k < 3; k++) prev[k] = A[k];
+        for (j = 1; j <= HWR_FPV_BOLT_PIECES; j++) {
+            float t = (float)j / (float)HWR_FPV_BOLT_PIECES, cur[3], r1 = 0.0f, r2 = 0.0f;
+            struct HwrBeamSeg *s = &hwr_fpv_beam_buf[n++];
+            if (j < HWR_FPV_BOLT_PIECES) {
+                seed = seed * 1664525u + 1013904223u + (uint32_t)i;
+                r1 = ((float)((seed >> 8) & 0xFFFF) / 32767.5f) - 1.0f;
+                seed = seed * 1664525u + 1013904223u;
+                r2 = ((float)((seed >> 8) & 0xFFFF) / 32767.5f) - 1.0f;
+            }
+            for (k = 0; k < 3; k++)
+                cur[k] = A[k] + (B[k] - A[k]) * t + (p1[k] * r1 + p2[k] * r2) * amp;
+            *s = *b;
+            s->world = 1;
+            s->glow = 4;
+            s->a[0] = (int)prev[0]; s->a[1] = (int)(prev[1] - cam->cy8); s->a[2] = (int)prev[2];
+            s->b[0] = (int)cur[0];  s->b[1] = (int)(cur[1] - cam->cy8);  s->b[2] = (int)cur[2];
+            for (k = 0; k < 3; k++) prev[k] = cur[k];
+        }
+    }
+    return n;
+}
+
 static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
 {
+    const struct HwrBeamSeg *blist;
+    int blist_count;
     HwrCamera cam;
     int i, n = 0;
     float cx, cy;
@@ -5666,6 +5958,13 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
         return 0;
     if (sw_get_camera(NULL, &cam) != 0)
         return 0;
+    if (cam.fpv) {
+        blist = hwr_fpv_beam_buf;
+        blist_count = hwr_fpv_expand_beams(&cam);
+    } else {
+        blist = hwr_beam_list;
+        blist_count = hwr_beam_count;
+    }
     cx = cam.centre_x; cy = cam.centre_y;
     if (cx <= 0.0f || cy <= 0.0f)
         return 0;
@@ -5684,13 +5983,23 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
      * Both are drawn additively in their own pass (see hwr_beams_render) so the
      * fade actually brightens the background instead of just faintly tinting
      * it. */
-    for (i = 0; i < hwr_beam_count && n + 24 <= max; i++) {
-        const struct HwrBeamSeg *b = &hwr_beam_list[i];
+    for (i = 0; i < blist_count && n + 24 <= max; i++) {
+        const struct HwrBeamSeg *b = &blist[i];
         float x1, y1, d1, x2, y2, d2, dx, dy, len, ux, uy, dnx, dny, hw, hwg;
         float r, g, bl, z1, z2, coreA;
-        if (!b->glow)
+        float s1 = 0.0f, s2 = 0.0f, hwg1, hwg2;
+        int fpv_world = 0;
+        /* First-person: only world beams line up; world=2 copies exist for it. */
+        if (cam.fpv ? (b->world == 0) : (b->world == 2))
             continue;
-        if (b->world) {
+        if (!b->glow || b->glow == 3)
+            continue;
+        if (b->world && cam.fpv) {
+            if (!hwr_fpv_beam_ends(&cam, b, &x1, &y1, &d1, &s1, &x2, &y2, &d2, &s2))
+                continue;
+            fpv_world = 1;
+            hw = 1.0f;   /* per-end widths below */
+        } else if (b->world) {
             hwr_ovreq_project(&cam, b->a[0] - (int)cam.cx, b->a[1],
                 b->a[2] - (int)cam.cz, &x1, &y1, &d1);
             hwr_ovreq_project(&cam, b->b[0] - (int)cam.cx, b->b[1],
@@ -5712,6 +6021,25 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
         /* Sparks are only ~1px thick, so floor the halo width or it shrinks to
          * nothing on them instead of reading as a glow. */
         if (hwg < 14.0f) hwg = 14.0f;
+        if (!cam.fpv)
+            hwg *= hwr_lights_defaults().beam_overhead_scale;
+        hwg1 = hwg2 = hwg;
+        if (b->world && !fpv_world) {
+            hwg1 = hwg * hwr_iso_beam_scale(&cam, d1);
+            hwg2 = hwg * hwr_iso_beam_scale(&cam, d2);
+            hwg = 0.5f * (hwg1 + hwg2);
+        } else if (fpv_world) {
+            /* The isometric halo is thick*64 world units wide (hw*8 pixels at
+             * scale/2048 pixels per unit); keep that world width per end. */
+            /* Glow = 3x the core's world width, same perspective and cap
+             * ratio - its old 8x made it balloon up close. */
+            HwrLightDefaults bd = hwr_lights_defaults();
+            float ww = (float)b->thick * 24.0f * bd.fpv_beam_width;
+            float cap = 3.0f * bd.fpv_beam_max_px;
+            hwg1 = ww * s1; if (hwg1 < 2.0f) hwg1 = 2.0f; if (hwg1 > cap) hwg1 = cap;
+            hwg2 = ww * s2; if (hwg2 < 2.0f) hwg2 = 2.0f; if (hwg2 > cap) hwg2 = cap;
+            hwg = 0.5f * (hwg1 + hwg2);
+        }
         coreA = 0.6f;
         r = (float)lbPaletteColors[b->col].r / 255.0f;
         g = (float)lbPaletteColors[b->col].g / 255.0f;
@@ -5752,12 +6080,12 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
         float t1x, t1y, t2x, t2y;
         TO_NDC(x1, y1, c1x, c1y);
         TO_NDC(x2, y2, c2x, c2y);
-        TO_NDC(x1 + ux * hwg, y1 + uy * hwg, e1px, e1py);
-        TO_NDC(x1 - ux * hwg, y1 - uy * hwg, e1nx, e1ny);
-        TO_NDC(x2 + ux * hwg, y2 + uy * hwg, e2px, e2py);
-        TO_NDC(x2 - ux * hwg, y2 - uy * hwg, e2nx, e2ny);
-        TO_NDC(x1 - dnx * hwg, y1 - dny * hwg, t1x, t1y);
-        TO_NDC(x2 + dnx * hwg, y2 + dny * hwg, t2x, t2y);
+        TO_NDC(x1 + ux * hwg1, y1 + uy * hwg1, e1px, e1py);
+        TO_NDC(x1 - ux * hwg1, y1 - uy * hwg1, e1nx, e1ny);
+        TO_NDC(x2 + ux * hwg2, y2 + uy * hwg2, e2px, e2py);
+        TO_NDC(x2 - ux * hwg2, y2 - uy * hwg2, e2nx, e2ny);
+        TO_NDC(x1 - dnx * hwg1, y1 - dny * hwg1, t1x, t1y);
+        TO_NDC(x2 + dnx * hwg2, y2 + dny * hwg2, t2x, t2y);
         /* Central strip: centreline (bright) fading to each side (0). */
         HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(c2x, c2y, z2, coreA); HWR_BEAM_V(e2px, e2py, z2, 0.0f);
         HWR_BEAM_V(c1x, c1y, z1, coreA); HWR_BEAM_V(e2px, e2py, z2, 0.0f); HWR_BEAM_V(e1px, e1py, z1, 0.0f);
@@ -5778,13 +6106,24 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
      * original opaque line so razor wire / stasis pod (and the beam itself
      * under the halo) keep their old straight-alpha "replace" look regardless
      * of the halo's additive blend. */
-    for (i = 0; i < hwr_beam_count && n + 6 <= max; i++) {
-        const struct HwrBeamSeg *b = &hwr_beam_list[i];
+    for (i = 0; i < blist_count && n + 6 <= max; i++) {
+        const struct HwrBeamSeg *b = &blist[i];
         float x1, y1, d1, x2, y2, d2, dx, dy, len, px, py, hw;
         float r, g, bl;
         float p1ax, p1ay, p1bx, p1by, p2ax, p2ay, p2bx, p2by;
         float z1, z2;
-        if (b->world) {
+        float s1 = 0.0f, s2 = 0.0f, hw1, hw2, px2, py2;
+        int fpv_world = 0;
+        if (cam.fpv ? (b->world == 0) : (b->world == 2))
+            continue;
+        if (b->glow == 3)
+            continue;
+        if (b->world && cam.fpv) {
+            if (!hwr_fpv_beam_ends(&cam, b, &x1, &y1, &d1, &s1, &x2, &y2, &d2, &s2))
+                continue;
+            fpv_world = 1;
+            hw = 1.0f;   /* per-end widths below */
+        } else if (b->world) {
             hwr_ovreq_project(&cam, b->a[0] - (int)cam.cx, b->a[1],
                 b->a[2] - (int)cam.cz, &x1, &y1, &d1);
             hwr_ovreq_project(&cam, b->b[0] - (int)cam.cx, b->b[1],
@@ -5808,11 +6147,33 @@ static int sw_get_beams(void *ctx, HwrBeamVertex *out, int max)
          * Must match every other pass writing this depth buffer. */
         z1 = d1 / 65536.0f; if (z1 < -1.0f) z1 = -1.0f; if (z1 > 1.0f) z1 = 1.0f;
         z2 = d2 / 65536.0f; if (z2 < -1.0f) z2 = -1.0f; if (z2 > 1.0f) z2 = 1.0f;
+        /* Cosmetic world lines (razor wire) lie right on the floor: pull them
+         * toward the camera so the floor's depth doesn't swallow them. */
+        if (b->world && !b->glow) { z1 -= 0.004f; z2 -= 0.004f; }
+        if (b->world && !b->glow && hw < 1.5f) hw = 1.5f;
+        if (!cam.fpv && b->glow) {
+            hw *= hwr_lights_defaults().beam_overhead_scale;
+            if (hw < 0.75f) hw = 0.75f;
+        }
+        hw1 = hw2 = hw;
+        if (b->world && !fpv_world) {
+            hw1 = hw * hwr_iso_beam_scale(&cam, d1);
+            hw2 = hw * hwr_iso_beam_scale(&cam, d2);
+        } else if (fpv_world) {
+            /* Isometric core is thick*8 world units wide; keep it per end. */
+            HwrLightDefaults bd = hwr_lights_defaults();
+            float ww = (float)b->thick * 8.0f * bd.fpv_beam_width;
+            float hmin = b->glow ? 0.5f : 1.0f;
+            hw1 = ww * s1; if (hw1 < hmin) hw1 = hmin; if (hw1 > bd.fpv_beam_max_px) hw1 = bd.fpv_beam_max_px;
+            hw2 = ww * s2; if (hw2 < hmin) hw2 = hmin; if (hw2 > bd.fpv_beam_max_px) hw2 = bd.fpv_beam_max_px;
+        }
+        px = -dy / len * hw1; py = dx / len * hw1;
+        px2 = -dy / len * hw2; py2 = dx / len * hw2;
         /* Corner screen positions -> NDC. */
         p1ax = (x1 + px) / cx - 1.0f; p1ay = 1.0f - (y1 + py) / cy;
         p1bx = (x1 - px) / cx - 1.0f; p1by = 1.0f - (y1 - py) / cy;
-        p2ax = (x2 + px) / cx - 1.0f; p2ay = 1.0f - (y2 + py) / cy;
-        p2bx = (x2 - px) / cx - 1.0f; p2by = 1.0f - (y2 - py) / cy;
+        p2ax = (x2 + px2) / cx - 1.0f; p2ay = 1.0f - (y2 + py2) / cy;
+        p2bx = (x2 - px2) / cx - 1.0f; p2by = 1.0f - (y2 - py2) / cy;
 #define HWR_BEAM_V(vx, vy, vz) do { \
             HwrBeamVertex *v = &out[n++]; \
             v->x = (vx); v->y = (vy); v->z = (vz); \
@@ -5838,6 +6199,23 @@ static int sw_get_overlays(void *ctx, HwrOverlayQuad *out, int max)
     if (n > max) n = max;
     memcpy(out, hwr_collected_overlays, (size_t)n * sizeof(HwrOverlayQuad));
 
+    /* First-person: soft red tint while recovering from a hit (fpv.c). Drawn
+     * here, under the HUD composite, so the panels stay clean. */
+    if (fpv_active && fpv_hit_flash > 0.0f && n + 1 <= max) {
+        HwrCamera hc;
+        if (sw_get_camera(NULL, &hc) == 0) {
+            HwrOverlayQuad *q = &out[n++];
+            float w = 2.0f * hc.centre_x, h = 2.0f * hc.centre_y;
+            q->x[0] = 0.0f; q->y[0] = 0.0f;
+            q->x[1] = w;    q->y[1] = 0.0f;
+            q->x[2] = w;    q->y[2] = h;
+            q->x[3] = 0.0f; q->y[3] = h;
+            q->r = 0.85f; q->g = 0.04f; q->b = 0.02f;
+            q->a = 0.28f * fpv_hit_flash;
+            q->slot = -1;
+        }
+    }
+
     /* Pause popup box fills: semi-transparent purple rects over the 3D scene.
      * The SW fill is replaced by key (transparent) in draw_box_cutedge; these
      * GL quads provide the tinted background while controls stay solid. */
@@ -5862,6 +6240,9 @@ static int sw_get_overlays(void *ctx, HwrOverlayQuad *out, int max)
     /* Append the target boxes as a single translucent textured quad each (the
      * pre-composited bracket box tile), scaled to the box size and centred on the
      * target. One tile drawn as one quad — no per-corner alignment/bleed. */
+    {
+    HwrCamera tcam;
+    int tcam_fpv = (sw_get_camera(NULL, &tcam) == 0) && tcam.fpv;
     for (i = 0; i < hwr_tgtbox_count && n + 1 <= max; i++) {
         int dim = 64;
         int slot = hwr_targetbox_slot(hwr_tgtbox_list[i].variant, &dim);
@@ -5872,6 +6253,24 @@ static int sw_get_overlays(void *ctx, HwrOverlayQuad *out, int max)
         cx = (float)hwr_tgtbox_list[i].cx;
         cy = (float)hwr_tgtbox_list[i].cy;
         h  = (float)hwr_tgtbox_list[i].half;
+        if (tcam_fpv) {
+            /* First-person: the box was placed on the isometric screen; put it
+             * on the target instead, sized by its world half-extent so it
+             * shrinks with distance like the target does. */
+            const struct HwrTgtBoxRec *b = &hwr_tgtbox_list[i];
+            float ex, ey;
+            hwr_ovreq_project(&tcam, (int)(b->wx - tcam.cx), (int)(b->wy - tcam.cy8),
+                (int)(b->wz - tcam.cz), &cx, &cy, NULL);
+            hwr_ovreq_project(&tcam,
+                (int)(b->wx + tcam.fpv_right[0] * b->wr - tcam.cx),
+                (int)(b->wy - tcam.cy8),
+                (int)(b->wz + tcam.fpv_right[2] * b->wr - tcam.cz), &ex, &ey, NULL);
+            if (cx < -50000.0f || ex < -50000.0f)
+                continue;   /* behind the eye */
+            h = ex - cx;
+            if (h < 0.0f) h = -h;
+            if (h < 6.0f) h = 6.0f;
+        }
         x0 = cx - h; y0 = cy - h; x1 = cx + h; y1 = cy + h;
         hwr_atlas_uv(slot, &u0, &v0, &u1, &v1);
         /* Inset by half a texel so bilinear magnification never samples across
@@ -5889,6 +6288,7 @@ static int sw_get_overlays(void *ctx, HwrOverlayQuad *out, int max)
         q->slot = slot;
         q->r = q->g = q->b = 1.0f;
         q->a = 0.5f;   /* 50% transparent */
+    }
     }
 
     /* World-anchored HUD overlays (numbers over heads, short tags, vehicle health

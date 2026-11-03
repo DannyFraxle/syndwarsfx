@@ -20,6 +20,44 @@
 #include "hwr_api.h"
 #include "hwr_gl.h"
 #include "hwr_internal.h"
+#include "hwr_lights.h"
+
+void hwr_fpv_uniforms(GLuint prog, const HwrCamera *cam)
+{
+    GLint loc = glGetUniformLocation(prog, "uFpv");
+    if (loc >= 0)
+        glUniform1i(loc, cam->fpv ? 1 : 0);
+    if (!cam->fpv)
+        return;
+    loc = glGetUniformLocation(prog, "uFpvView");
+    if (loc >= 0)
+        glUniformMatrix4fv(loc, 1, GL_FALSE, cam->fpv_view);
+    loc = glGetUniformLocation(prog, "uFpvProj");
+    if (loc >= 0)
+        glUniformMatrix4fv(loc, 1, GL_FALSE, cam->fpv_proj);
+    loc = glGetUniformLocation(prog, "uFpvBias");
+    if (loc >= 0)
+        glUniform1f(loc, hwr_lights_defaults().fpv_depth_bias);
+}
+
+int hwr_fpv_centre_depth(float *out_depth)
+{
+    int dw = 0, dh = 0;
+    float d = 1.0f;
+
+    if (!hwr_is_ready() || out_depth == NULL || glReadPixels == NULL)
+        return 0;
+    hwr_drawable_size(&dw, &dh);
+    if (dw <= 0 || dh <= 0)
+        return 0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glReadPixels(dw / 2, dh / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &d);
+    hwr_gl_check("hwr_fpv_centre_depth");
+    *out_depth = d;
+    return 1;
+}
+
 
 void hwr_scene_begin(void)
 {

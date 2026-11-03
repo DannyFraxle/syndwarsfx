@@ -132,6 +132,10 @@ extern unsigned char hwr_sprite_skip_mask[512];
  * skipped so the FX3D hardware renderer can draw weather as its own
  * alpha-blended GL overlay instead of opaque WScreen pixels. */
 extern int engine_hwr_suppress_rain;
+/** FX3D first-person view: skip every draw-list item in software (after the
+ *  sprite picks), since none of the isometric drawing lines up with the
+ *  first-person image. The HUD is drawn outside the draw list and stays. */
+extern int engine_hwr_fpv;
 
 /* FX3D Phase 8: bitset of object indices flagged semi-transparent (deep-radar
  * see-through) this frame. Set during drawlist build in draw_object(); read by
@@ -234,7 +238,7 @@ void hwr_capture_overlay(unsigned char kind, int ax, int dyc, int az,
  * electric zag whose jagged segments are generated in screen space by ASM). */
 #define HWR_BEAM_MAX 4096
 struct HwrBeamSeg {
-    unsigned char world;
+    unsigned char world;   /* 0 = screen space, 1 = world, 2 = world, first-person only */
     unsigned char col;
     unsigned char glow;    /* 0 = cosmetic line (razor wire, stasis pod cage, ...):
                              * core quad only, no halo.
@@ -242,7 +246,10 @@ struct HwrBeamSeg {
                              * electric zag/plasma/shrapnel trail).
                              * 2 = circular glow (impact sparks, from both beam
                              * and gunfire hits) — a round dot, not stretched by
-                             * the segment's own direction/length. */
+                             * the segment's own direction/length.
+                             * 3 = electric bolt (world endpoints; drawn only in
+                             * first-person, as a 3D zig-zag of glow-4 pieces).
+                             * 4 = one piece of such a zig-zag (capsule glow). */
     short thick;          /* half-thickness in screen pixels (at capture zoom) */
     int a[3], b[3];
 };

@@ -66,6 +66,9 @@ unsigned char hwr_phwoar_skip_mask[128] = {0};
  * renderer's own alpha-blended GL rain overlay draws instead. */
 int engine_hwr_suppress_rain = 0;
 
+/* See engindrwlstx.h. Set by the FX3D floor gate while the view is on. */
+int engine_hwr_fpv = 0;
+
 /* FX3D Phase 8: bitset of object indices the SW engine decided are
  * semi-transparent this frame (deep-radar see-through buildings). Set in
  * draw_object() during drawlist build (which always runs, even when face draw
@@ -326,6 +329,8 @@ void draw_drawitem_1(ushort dihead)
           hwr_run_sprite_pick(itm->Offset, itm->Type);
           continue;
       }
+      if (engine_hwr_fpv)
+          continue;
       if (drawitem_is_suppressed_effect(itm))
           continue;
       if (drawitem_is_suppressed_glare(itm))
@@ -410,6 +415,8 @@ void draw_drawitem_2(ushort dihead)
           hwr_run_sprite_pick(itm->Offset, itm->Type);
           continue;
       }
+      if (engine_hwr_fpv)
+          continue;
       if (drawitem_is_suppressed_effect(itm))
           continue;
       if (drawitem_is_suppressed_glare(itm))

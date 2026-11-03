@@ -29,6 +29,7 @@
 #include "player.h"
 #include "swlog.h"
 #include "thing.h"
+#include "fpv.h"
 /******************************************************************************/
 
 void draw_engine_net_text(void)
@@ -58,7 +59,7 @@ void draw_hud(int dcthing)
         struct Thing *p_mothing;
 
         p_mothing = &things[p_locplayer->DirectControl[mouser]];
-        if (!lbDisplay.MRightButton
+        if (!fpv_fire_button_held()
           || (p_mothing->PTarget == NULL)
           || current_weapon_has_targetting(p_mothing)
           || (p_mothing->U.UPerson.WeaponTimer < 14)) {
@@ -66,7 +67,10 @@ void draw_hud(int dcthing)
         }
     }
 
-    draw_hud_lock_target();
+    // Draws straight into the screen at isometric positions; in first-person
+    // the target brackets (draw_target_*) are re-projected by the renderer.
+    if (!fpv_active)
+        draw_hud_lock_target();
 
     if (ingame.DisplayMode == 50)
     {

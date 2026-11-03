@@ -53,6 +53,8 @@ syndwarsfx3d_SOURCES = \
 	display.h \
 	hwrender_glue.c \
 	hwrender_glue.h \
+	fpv.c \
+	fpv.h \
 	dos.c \
 	dos.h \
 	drawtext_wrp.c \

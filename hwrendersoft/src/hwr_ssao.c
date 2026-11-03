@@ -91,6 +91,9 @@ static GLint  u_ss_texel = -1;
 static GLint  u_ss_bias = -1, u_ss_strength = -1, u_ss_viewdir = -1;
 
 static float  ss_viewdir[3] = { 0.0f, 1.0f, 0.0f };
+/* First-person camera for the AO and reflection passes (hwr_ssao_set_fpv). */
+static int    ss_fpv = 0;
+static float  ss_fpv_vp[16], ss_fpv_eye[3], ss_fpv_fwd[3];
 /* Blur program uniforms. */
 static GLint  u_bl_ao = -1, u_bl_texel = -1, u_bl_pos = -1, u_bl_range = -1;
 /* Composite program uniforms. */
@@ -128,6 +131,8 @@ static const char *ssao_frag_src =
     "uniform vec2  uNoiseScale;\n"
     "uniform vec2  uSamples[16];\n"
     "uniform vec3  uViewDir;         // world-space camera view dir (+depth)\n"
+    "uniform int   uFpv;             // 1 = first-person: no single view dir\n"
+    "uniform vec3  uEye;             // first-person eye (world)\n"
     "uniform vec2  uTexel;           // 1/width, 1/height\n"
     "uniform float uMaxPx;           // cap on the screen sample radius (pixels)\n"
     "uniform float uWorld;           // AO reach in WORLD units\n"
@@ -152,7 +157,9 @@ static const char *ssao_frag_src =
     "    float wpp = max(length(ddx), length(ddy));\n"
     "    if (wpp > 400.0) { frag = 1.0; return; }\n"
     "    vec3 N = normalize(cross(ddx, ddy));\n"
-    "    if (dot(N, uViewDir) > 0.0) N = -N;\n"
+    "    // First-person: each pixel looks along its own ray from the eye.\n"
+    "    vec3 vd = (uFpv == 1) ? (P - uEye) : uViewDir;\n"
+    "    if (dot(N, vd) > 0.0) N = -N;\n"
     "    // Sample radius is WORLD-referenced, converted to pixels through the local\n"
     "    // world-per-pixel scale. A fixed UV radius is wrong twice over: it changes\n"
     "    // physical reach with zoom and the mode-5 perspective warp, and it is\n"
@@ -247,9 +254,18 @@ static const char *refl_frag_src =
     "uniform vec3  uCtr;            // camera centre cx, 8*yc, cz\n"
     "uniform vec2  uCentre;         // screen centre (px)\n"
     "uniform int   uPersp;\n"
+    "uniform int   uFpv;            // 1 = first-person camera (uFpvVP, uEye, uViewDir = forward)\n"
+    "uniform mat4  uFpvVP;\n"
     "// Project a world point to screen UV, reproducing transform_shpoint exactly\n"
     "// (see floor_vert_src). Returns UV; writes the (perspective-warped) view depth.\n"
+    "// First-person: the real view-projection; scrd is then the eye distance (w).\n"
     "vec2 world_to_uv(vec3 P, out float scrd){\n"
+    "    if (uFpv == 1) {\n"
+    "        vec4 c = uFpvVP * vec4(P, 1.0);\n"
+    "        scrd = c.w;\n"
+    "        if (c.w < 1.0) return vec2(-1.0);\n"
+    "        return c.xy / c.w * 0.5 + 0.5;\n"
+    "    }\n"
     "    float dx = P.x - uCtr.x, dy = P.y - uCtr.y, dz = P.z - uCtr.z;\n"
     "    float fa = (uD14*dx - uD10*dz) / 65536.0;\n"
     "    float fb = (uD10*dx + uD14*dz) / 65536.0;\n"
@@ -264,7 +280,7 @@ static const char *refl_frag_src =
     "    scrd = s;\n"
     "    return vec2(sx/(2.0*uCentre.x), 1.0 - sy/(2.0*uCentre.y));\n"
     "}\n"
-    "float view_depth(vec3 P){ return dot(P - uCtr, uViewDir); }\n"
+    "float view_depth(vec3 P){ return dot(P - ((uFpv == 1) ? uEye : uCtr), uViewDir); }\n"
     "void main(){\n"
     "    frag = vec4(uSky, 0.0);               // default: sky, zero confidence\n"
     "    if (uRefl == 1) {\n"
@@ -301,7 +317,7 @@ static const char *refl_frag_src =
     "                // mid-screen look-at point at scrd = 0. scrd in (-16384, 0) is\n"
     "                // the visible UPPER half of the screen (where the trees are) -\n"
     "                // culling at 0 threw all of it away, which was the whole cutoff.\n"
-    "                if (sc <= -16300.0) { reason = 1; break; }\n"
+    "                if ((uFpv == 1) ? (sc < 8.0) : (sc <= -16300.0)) { reason = 1; break; }\n"
     "                if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { reason = 2; break; }\n"
     "                vec4 g = texture(uPosition, uv);\n"
     "                if (dot(g.xyz, g.xyz) < 1.0) { Pprev = Pm; continue; }\n"
@@ -820,10 +836,21 @@ void hwr_ssao_config(int enable, float max_px, float world, float strength,
     ss_debug    = debug;
 }
 
+/* First-person view: keep rendering through the G-buffer (the path the normal
+ * view is tuned and tested on) but run neither the AO nor the water-reflection
+ * pass - both reconstruct screen positions through the isometric projection -
+ * so the composite is a straight copy of the scene. */
+static int ss_passthru = 0;
+
+void hwr_ssao_set_passthrough(int on)
+{
+    ss_passthru = on ? 1 : 0;
+}
+
 /* The G-buffer/composite path runs when SSAO OR water reflection is enabled. */
 static int ss_effective(void)
 {
-    return (ss_enable || ss_refl_enable) ? 1 : 0;
+    return (ss_enable || ss_refl_enable || ss_passthru) ? 1 : 0;
 }
 
 void hwr_ssao_reflect_config(int enable, float strength,
@@ -836,6 +863,17 @@ void hwr_ssao_reflect_config(int enable, float strength,
     ss_refl_sky[2] = sky_b;
     ss_refl_debug = debug ? 1 : 0;
     ss_refl_blur  = (blur < 0.0f) ? 0.0f : blur;
+}
+
+void hwr_ssao_set_fpv(int on, const float vp[16], const float eye[3],
+    const float fwd[3])
+{
+    int i;
+    ss_fpv = on ? 1 : 0;
+    if (!ss_fpv)
+        return;
+    for (i = 0; i < 16; i++) ss_fpv_vp[i] = vp[i];
+    for (i = 0; i < 3; i++) { ss_fpv_eye[i] = eye[i]; ss_fpv_fwd[i] = fwd[i]; }
 }
 
 void hwr_ssao_set_camera(float d10, float d14, float d18, float d1c,
@@ -891,6 +929,14 @@ unsigned int hwr_ssao_position_texture(void)
  * distance (the camera eye itself sits at about -16384). Distance fog wants
  * this, NOT the distance from the eye — that constant 16384 offset dwarfs the
  * on-screen depth spread and would fog the whole view uniformly. */
+int hwr_ssao_fpv_eye(float eye[3])
+{
+    if (!ss_fpv)
+        return 0;
+    eye[0] = ss_fpv_eye[0]; eye[1] = ss_fpv_eye[1]; eye[2] = ss_fpv_eye[2];
+    return 1;
+}
+
 void hwr_ssao_get_view(float ctr[3], float dir[3])
 {
     ctr[0] = ss_cam_cx;
@@ -966,7 +1012,7 @@ void hwr_ssao_resolve(void)
 
     /* --- SSAO + blur passes (only when SSAO itself is on; a reflection-only run
      *     skips them and the composite holds AO at 1.0). --- */
-    if (ss_enable) {
+    if (ss_enable && !ss_passthru) {
         glBindFramebuffer(GL_FRAMEBUFFER, ao_fbo);
         glViewport(0, 0, ss_w, ss_h);
         glUseProgram(ssao_prog);
@@ -984,6 +1030,9 @@ void hwr_ssao_resolve(void)
         glUniform1f(u_ss_bias, ss_bias);
         glUniform1f(u_ss_strength, ss_strength);
         glUniform3f(u_ss_viewdir, ss_viewdir[0], ss_viewdir[1], ss_viewdir[2]);
+        glUniform1i(glGetUniformLocation(ssao_prog, "uFpv"), ss_fpv);
+        if (ss_fpv)
+            glUniform3fv(glGetUniformLocation(ssao_prog, "uEye"), 1, ss_fpv_eye);
         ss_fullscreen();
 
         /* --- Blur pass: raw AO -> blurred AO --- */
@@ -1003,7 +1052,7 @@ void hwr_ssao_resolve(void)
     /* --- Water reflection pass: ray-march into refl_tex, then blur it. Blurring
      *     the reflection RESULT is what softens the binary hit/miss polygon
      *     edges into a smooth watery reflection. --- */
-    if (ss_refl_enable) {
+    if (ss_refl_enable && !ss_passthru) {
         glBindFramebuffer(GL_FRAMEBUFFER, refl_fbo);
         glViewport(0, 0, ss_w, ss_h);
         glUseProgram(refl_prog);
@@ -1026,6 +1075,12 @@ void hwr_ssao_resolve(void)
         glUniform3f(u_rf_ctr, ss_cam_cx, ss_cam_cy8, ss_cam_cz);
         glUniform2f(u_rf_centre, ss_cam_ctrx, ss_cam_ctry);
         glUniform1i(u_rf_persp, ss_cam_persp);
+        glUniform1i(glGetUniformLocation(refl_prog, "uFpv"), ss_fpv);
+        if (ss_fpv) {
+            glUniformMatrix4fv(glGetUniformLocation(refl_prog, "uFpvVP"), 1, GL_FALSE, ss_fpv_vp);
+            glUniform3fv(u_rf_eye, 1, ss_fpv_eye);
+            glUniform3fv(u_rf_viewdir, 1, ss_fpv_fwd);
+        }
         ss_fullscreen();
 
         glBindFramebuffer(GL_FRAMEBUFFER, reflblur_fbo);
@@ -1057,8 +1112,8 @@ void hwr_ssao_resolve(void)
     glBindTexture(GL_TEXTURE_2D, reflblur_tex);
     glUniform1i(u_cp_reflblur, 3);
     glUniform1i(u_cp_debug, ss_debug);
-    glUniform1i(u_cp_useao, ss_enable ? 1 : 0);
-    glUniform1i(u_cp_refl, ss_refl_enable ? 1 : 0);
+    glUniform1i(u_cp_useao, (ss_enable && !ss_passthru) ? 1 : 0);
+    glUniform1i(u_cp_refl, (ss_refl_enable && !ss_passthru) ? 1 : 0);
     glUniform1i(u_cp_refldbg, ss_refl_debug);
     glUniform1f(u_cp_reflstr, ss_refl_strength);
     glUniform3f(u_cp_sky, ss_refl_sky[0], ss_refl_sky[1], ss_refl_sky[2]);
@@ -1068,6 +1123,19 @@ void hwr_ssao_resolve(void)
     glBindVertexArray(0);
     glEnable(GL_DEPTH_TEST);
     hwr_gl_check("ssao resolve");
+}
+
+int hwr_ssao_read_world_pos(float fx, float fy, float out[4])
+{
+    if (!ss_effective() || !ss_ready || g_fbo == 0 || out == NULL)
+        return 0;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT1);
+    glReadPixels((int)(fx * ss_w), (int)(fy * ss_h), 1, 1, GL_RGBA, GL_FLOAT, out);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    hwr_gl_check("ssao read world pos");
+    return 1;
 }
 
 void hwr_ssao_blit_depth(void)

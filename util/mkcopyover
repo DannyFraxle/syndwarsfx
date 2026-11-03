@@ -3,10 +3,11 @@
 #
 # Takes the tree staged by `make pkg-dist` and repacks the parts a user needs to
 # drop into an existing Syndicate Wars fan port folder: the FX3D executable, the
-# runtime DLLs, conf/fx3d.ini, language/ and the setup guide. Nothing here is
-# game data, so the zip is safe to redistribute.
+# runtime DLLs, conf/fx3d.ini plus the panel layouts, language/ and the setup
+# guide. Nothing here is game data, so the zip is safe to redistribute.
 #
-# conf/ is deliberately reduced to fx3d.ini - see the note further down.
+# conf/ is deliberately reduced to fx3d.ini and panel*/pop*.ini - see the note
+# further down.
 #
 # Usage (from the build directory):
 #   util/mkcopyover [-p PKGDIR] [-o OUTDIR] [-n NAME]
@@ -55,17 +56,22 @@ echo "Assembling $STAGE"
 cp -f "$PKGDIR/syndwarsfx3d.exe" "$STAGE/"
 cp -f "$PKGDIR"/*.dll "$STAGE/"
 
-# Configuration: fx3d.ini ONLY.
+# Configuration: fx3d.ini and the in-mission panel layouts ONLY.
 #
-# Everything else in conf/ (rules.ini, miss*.ini, weapons.ini, panel*.ini,
-# people.ini, cities.ini, cybmods.ini, midipats.cfg, Tone_000/) belongs to the
-# base 2D installation this package is copied over. Those files are either
-# identical to what the user already has, or - in the case of rules.ini - carry
-# whatever the person who built this happened to have set locally. Shipping
-# them would silently overwrite the player's own settings, so the archive
-# deliberately contains the one file FX3D actually owns.
+# The panel layouts (panel*.ini, pop*.ini) must match the executable: the
+# upstream panel rework gave the scanner its own `Type = Scanner` entry, and an
+# executable reading a pre-rework layout simply draws no minimap. They hold no
+# player preferences, so they are always safe to replace.
+#
+# Everything else in conf/ (rules.ini, miss*.ini, weapons.ini, people.ini,
+# cities.ini, cybmods.ini, midipats.cfg, Tone_000/) belongs to the base 2D
+# installation this package is copied over. Those files are either identical
+# to what the user already has, or - in the case of rules.ini - carry whatever
+# the person who built this happened to have set locally. Shipping them would
+# silently overwrite the player's own settings, so the archive leaves them out.
 mkdir -p "$STAGE/conf"
 cp -f "$PKGDIR/conf/fx3d.ini" "$STAGE/conf/"
+cp -f "$PKGDIR"/conf/panel*.ini "$PKGDIR"/conf/pop*.ini "$STAGE/conf/"
 
 # Language data.
 [ -d "$PKGDIR/language" ] && cp -a "$PKGDIR/language" "$STAGE/"
@@ -103,9 +109,11 @@ Your original syndwarsfx.exe is not touched, so the software renderer
 remains available alongside the 3D one.
 
 The only settings file in here is conf\fx3d.ini, which belongs to the 3D
-renderer. Your rules.ini, mission and weapon files are left alone. If you
-have already tuned fx3d.ini yourself, save a copy first - this archive
-ships a fresh one and will replace it.
+renderer, plus the in-mission panel layouts (conf\panel*.ini, pop*.ini)
+this executable expects - without them the minimap does not appear. Your
+rules.ini, mission and weapon files are left alone. If you have already
+tuned fx3d.ini yourself, save a copy first - this archive ships a fresh
+one and will replace it.
 
 Every renderer setting lives in conf\fx3d.ini and is documented inside
 that file. See README-FX3D.md for the full guide, including the in-game

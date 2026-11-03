@@ -60,6 +60,7 @@ static const char *floor_vert_src =
     "uniform vec3 uCtr;      // camera centre: cx, 8*yc, cz\n"
     "uniform int  uPersp;\n"
     "uniform float uDepthBias;\n"   /* scrd units pushed AWAY from camera (floor pass) */
+    HWR_FPV_GLSL
     "out vec3 vUV;\n"
     "out vec3 vWorldPos;\n"
     "out float vAO;\n"
@@ -109,7 +110,10 @@ static const char *floor_vert_src =
     "     * the chameleon pass below, hwr_sprite.c (sprites + both shadow passes,\n"
     "     * whose NDC-space biases scale with it), and the beams in source_sw.c. */\n"
     "    float ndc_z = clamp((aDepth + uDepthBias) / 65536.0, -1.0, 1.0);\n"
-    "    gl_Position = vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
+    "    /* One gl_Position write only: NVIDIA (621.01) interpolates the\n"
+    "     * outputs with the first write's w when it is overwritten. */\n"
+    "    gl_Position = (uFpv == 1) ? fpv_clip(aPos, uDepthBias)\n"
+    "        : vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
     "}\n";
 
 static const char *floor_frag_src =
@@ -710,6 +714,7 @@ static void fl_set_baked_filter(int filter_linear)
 /* Bind the floor program, set the camera uniforms and the indexed-texture +
  * palette samplers. Shared by the floor and face passes (both use the same
  * transform_shpoint projection and texture pages). */
+
 static void fl_setup_program(const HwrCamera *cam, const unsigned char *pal8,
     int trans_key)
 {
@@ -738,6 +743,7 @@ static void fl_setup_program(const HwrCamera *cam, const unsigned char *pal8,
 
     glEnable(GL_DEPTH_TEST);
     glUseProgram(fl_prog);
+    hwr_fpv_uniforms(fl_prog, cam);
     glUniform1f(fl_loc_d10, cam->d10);
     glUniform1f(fl_loc_d14, cam->d14);
     glUniform1f(fl_loc_d18, cam->d18);
@@ -794,6 +800,24 @@ static void fl_setup_program(const HwrCamera *cam, const unsigned char *pal8,
     hwr_ssao_set_camera(cam->d10, cam->d14, cam->d18, cam->d1c,
                         cam->scale, cam->centre_x, cam->centre_y,
                         cam->cx, cam->cy8, cam->cz, cam->perspective);
+    if (cam->fpv) {
+        /* vp = proj * view (column-major); forward = -(view row 2). */
+        float vp[16], fwd[3];
+        int c, r, k;
+        for (c = 0; c < 4; c++)
+            for (r = 0; r < 4; r++) {
+                float s = 0.0f;
+                for (k = 0; k < 4; k++)
+                    s += cam->fpv_proj[k * 4 + r] * cam->fpv_view[c * 4 + k];
+                vp[c * 4 + r] = s;
+            }
+        fwd[0] = -cam->fpv_view[2];
+        fwd[1] = -cam->fpv_view[6];
+        fwd[2] = -cam->fpv_view[10];
+        hwr_ssao_set_fpv(1, vp, cam->fpv_eye, fwd);
+    } else {
+        hwr_ssao_set_fpv(0, NULL, NULL, NULL);
+    }
 }
 
 /* Stream one indexed geometry batch through the shared VBO/EBO and draw it.
@@ -851,7 +875,15 @@ int hwr_floor_render(const unsigned char *pal8, int filter_linear)
      * front of walls and vehicles they stood behind. Instead push only the FLOOR
      * away from the camera here: sprites keep the full margin over the floor
      * while staying honest against faces (which draw with uDepthBias = 0). */
-    glUniform1f(fl_loc_depthbias, HWR_FLOOR_DEPTH_PUSHBACK);
+    /* First-person: fpv_clip scales uDepthBias by [fpv] depth_bias, so pick
+     * the value that lands the floor exactly [fpv] floor_bias world units back. */
+    if (cam.fpv) {
+        HwrLightDefaults fd = hwr_lights_defaults();
+        float k = (fd.fpv_depth_bias > 1e-4f) ? fd.fpv_depth_bias : 1e-4f;
+        glUniform1f(fl_loc_depthbias, fd.fpv_floor_bias / k);
+    } else {
+        glUniform1f(fl_loc_depthbias, HWR_FLOOR_DEPTH_PUSHBACK);
+    }
     {
         /* The floor's per-vertex shade (vAO) is the COMPLETE static SW light
          * (Ambient + every map lamp + anti-light shadows, from the engine's
@@ -885,6 +917,7 @@ int hwr_floor_render(const unsigned char *pal8, int filter_linear)
  *  program, texture pages and palette; pulls face geometry from the bound
  *  source's get_faces. Assumes the texture pages are already uploaded (call
  *  after hwr_floor_render). Returns nonzero if anything was drawn. */
+
 int hwr_faces_render(const unsigned char *pal8, int filter_linear)
 {
     HwrCamera cam;
@@ -1039,6 +1072,7 @@ static const char *refl_vert_src =
     "uniform vec2 uCentre;\n"
     "uniform vec3 uCtr;\n"
     "uniform int  uPersp;\n"
+    HWR_FPV_GLSL
     "out vec3 vN;\n"
     "out float vBase;\n"
     "out vec3 vWorldPos;\n"
@@ -1066,7 +1100,10 @@ static const char *refl_vert_src =
     "    vWorldPos = aPos;\n"
     "    vLocalPos = aLocalPos;\n"
     "    float ndc_z = clamp(aDepth / 65536.0, -1.0, 1.0);\n"
-    "    gl_Position = vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
+    "    /* One gl_Position write only: NVIDIA (621.01) interpolates the\n"
+    "     * outputs with the first write's w when it is overwritten. */\n"
+    "    gl_Position = (uFpv == 1) ? fpv_clip(aPos, 0.0)\n"
+    "        : vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
     "}\n";
 
 static const char *refl_frag_src =
@@ -1353,6 +1390,7 @@ int hwr_reflect_render(const unsigned char *pal8)
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glUseProgram(rf_prog);
+    hwr_fpv_uniforms(rf_prog, &cam);
     glUniform1f(rf_l_d10, cam.d10);
     glUniform1f(rf_l_d14, cam.d14);
     glUniform1f(rf_l_d18, cam.d18);

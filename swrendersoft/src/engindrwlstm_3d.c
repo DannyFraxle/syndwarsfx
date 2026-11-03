@@ -1090,6 +1090,20 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
      * now properly aligned. */
     hwr_capture_beam(0, colour, 2, scr_x >> 8, scr_y >> 8, scr_depth >> 8,
       ep2.pp.X, ep2.pp.Y, ep2.Z3d, 1);
+    /* FX3D first-person: the same beam between its real world endpoints
+     * (world=2: drawn only in that view, where everything screen-space above
+     * is in the wrong place). (x1,y1,z1) is the shooter's feet. The muzzle
+     * correction above is a screen offset (ofs * scale/512 pixels); keep its
+     * sideways part, turned back into world units (4 per offset unit), but
+     * not its height: the sprite art puts the gun wherever it reads best from
+     * above, so the renderer lifts the start to [fpv] muzzle_height instead. */
+    {
+        int mx, mz;
+        mx = x1 + ((ofs_x * 4 * dword_176D14) >> 16);
+        mz = z1 - ((ofs_x * 4 * dword_176D10) >> 16);
+        hwr_capture_beam(2, colour, 2, mx, 8 * y1 - 8 * engn_yc, mz,
+          x2, 8 * y2 - 8 * engn_yc, z2, 1);
+    }
 
     scr_dy = (ep2.pp.Y << 8) - scr_y;
     scr_dx = (ep2.pp.X << 8) - scr_x;

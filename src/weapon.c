@@ -4424,6 +4424,36 @@ void choose_best_weapon_for_range(struct Thing *p_person, int dist)
     p_person->U.UPerson.CurrentWeapon = wtype;
 }
 
+/** Move vector of a person, saved over a shot.
+ *
+ * Shooting at a position puts the target coords into VX,VY,VZ, which
+ * the shot init reads. But in PerSt_GOTO_POINT_REL (keyboard control)
+ * the same fields are the per-turn step vector used by person_move(),
+ * so leaving the target there makes the agent jump Speed*target>>4,
+ * which is several tiles.
+ */
+struct PersonMoveVect {
+    s32 VX, VY, VZ;
+    TbBool keep;
+};
+
+static void person_move_vect_save(struct PersonMoveVect *p_mvec, struct Thing *p_person)
+{
+    p_mvec->keep = (p_person->State == PerSt_GOTO_POINT_REL);
+    p_mvec->VX = p_person->VX;
+    p_mvec->VY = p_person->VY;
+    p_mvec->VZ = p_person->VZ;
+}
+
+static void person_move_vect_restore(struct PersonMoveVect *p_mvec, struct Thing *p_person)
+{
+    if (!p_mvec->keep || (p_person->State != PerSt_GOTO_POINT_REL))
+        return;
+    p_person->VX = p_mvec->VX;
+    p_person->VY = p_mvec->VY;
+    p_person->VZ = p_mvec->VZ;
+}
+
 void process_weapon_recoil(struct Thing *p_person)
 {
     if (((p_person->Flag2 & TgF2_Unkn0800) == 0) &&
@@ -4969,8 +4999,12 @@ void process_wielded_weapon_fire(struct Thing *p_person, WeaponType wtype)
         {
             if (p_person->U.UPerson.CurrentWeapon != WEP_NULL)
             {
+                struct PersonMoveVect mvec;
+
+                person_move_vect_save(&mvec, p_person);
                 process_weapon_recoil(p_person);
                 init_fire_weapon(p_person);
+                person_move_vect_restore(&mvec, p_person);
             }
             else
             {
@@ -5111,9 +5145,13 @@ void process_wielded_weapon(struct Thing *p_person)
 
         if ((p_person->Flag & TngF_TriggerUse) == 0)
         {
+            struct PersonMoveVect mvec;
+
+            person_move_vect_save(&mvec, p_person);
             process_weapon_recoil(p_person);
 
             weapon_init_shot(p_person, wtype);
+            person_move_vect_restore(&mvec, p_person);
 
             if (wtype == WEP_RAP)
                 weapon_consume_energy(p_person, wtype);

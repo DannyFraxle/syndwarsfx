@@ -173,6 +173,22 @@ static HwrLightDefaults hwr_defaults = {
     0.65f,          /* fire_hot_threshold */
     0.55f,          /* fire_fade_hi (alpha reaches 1 at this brightness) */
     1.0f,           /* fire_brightness (faded flame stays full bright) */
+    /* --- first-person view ([fpv] section) --- */
+    190.0f,         /* fpv_eye_height */
+    75.0f,          /* fpv_fov (degrees, vertical) */
+    0.15f,          /* fpv_sensitivity (degrees per mouse count) */
+    0,              /* fpv_invert_y */
+    6.0f,           /* fpv_forward_tiles */
+    0.05f,          /* fpv_depth_bias */
+    12000.0f,       /* fpv_far */
+    300.0f,         /* fpv_floor_bias */
+    1.0f,           /* fpv_sprite_lift (source sprite pixels) */
+    130.0f,         /* fpv_muzzle_height */
+    0.12f,          /* fpv_beam_width */
+    0.5f,           /* beam_overhead_scale ([beams] overhead_scale) */
+    600.0f,         /* fpv_fog_start */
+    4500.0f,        /* fpv_fog_end */
+    24.0f,          /* fpv_beam_max_px */
 };
 
 static void table_defaults(void)
@@ -198,7 +214,7 @@ void hwr_lights_clear(void)
 }
 
 /* Section ids for the simple line-by-line parser. */
-enum { SEC_NONE = 0, SEC_LIGHTS, SEC_DEFAULTS, SEC_SSAO, SEC_SUN, SEC_CATEGORIES, SEC_SPRITES, SEC_TRANSP, SEC_GLARE, SEC_FIRELIGHT, SEC_PERSUADELIGHT, SEC_RAIN, SEC_FOG, SEC_BULLETTIME, SEC_WATER, SEC_FLOOR, SEC_UPSCALE, SEC_FIRE };
+enum { SEC_NONE = 0, SEC_LIGHTS, SEC_DEFAULTS, SEC_SSAO, SEC_SUN, SEC_CATEGORIES, SEC_SPRITES, SEC_TRANSP, SEC_GLARE, SEC_FIRELIGHT, SEC_PERSUADELIGHT, SEC_RAIN, SEC_FOG, SEC_BULLETTIME, SEC_WATER, SEC_FLOOR, SEC_UPSCALE, SEC_FIRE, SEC_FPV, SEC_BEAMS };
 
 static void parse_floor_line(const char *p)
 {
@@ -605,6 +621,51 @@ static void parse_upscale_line(const char *p)
     }
 }
 
+static void parse_fpv_line(const char *p)
+{
+    float fv;
+    int iv;
+    if (sscanf(p, "eye_height = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        hwr_defaults.fpv_eye_height = fv;
+    } else if (sscanf(p, "fov = %f", &fv) == 1) {
+        if (fv < 20.0f) fv = 20.0f;
+        if (fv > 140.0f) fv = 140.0f;
+        hwr_defaults.fpv_fov = fv;
+    } else if (sscanf(p, "sensitivity = %f", &fv) == 1) {
+        if (fv < 0.001f) fv = 0.001f;
+        hwr_defaults.fpv_sensitivity = fv;
+    } else if (sscanf(p, "invert_y = %d", &iv) == 1) {
+        hwr_defaults.fpv_invert_y = (iv != 0) ? 1 : 0;
+    } else if (sscanf(p, "forward_tiles = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        hwr_defaults.fpv_forward_tiles = fv;
+    } else if (sscanf(p, "depth_bias = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        hwr_defaults.fpv_depth_bias = fv;
+    } else if (sscanf(p, "far = %f", &fv) == 1) {
+        if (fv < 1000.0f) fv = 1000.0f;
+        hwr_defaults.fpv_far = fv;
+    } else if (sscanf(p, "floor_bias = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        hwr_defaults.fpv_floor_bias = fv;
+    } else if (sscanf(p, "sprite_lift = %f", &fv) == 1) {
+        hwr_defaults.fpv_sprite_lift = fv;
+    } else if (sscanf(p, "muzzle_height = %f", &fv) == 1) {
+        hwr_defaults.fpv_muzzle_height = fv;
+    } else if (sscanf(p, "beam_width = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        hwr_defaults.fpv_beam_width = fv;
+    } else if (sscanf(p, "fog_start = %f", &fv) == 1) {
+        hwr_defaults.fpv_fog_start = fv;
+    } else if (sscanf(p, "fog_end = %f", &fv) == 1) {
+        hwr_defaults.fpv_fog_end = fv;
+    } else if (sscanf(p, "beam_max_px = %f", &fv) == 1) {
+        if (fv < 0.5f) fv = 0.5f;
+        hwr_defaults.fpv_beam_max_px = fv;
+    }
+}
+
 static void parse_fire_line(const char *p)
 {
     float fv;
@@ -809,6 +870,10 @@ void hwr_lights_load(const char *path)
                 section = SEC_UPSCALE;
             else if (strncmp(p, "[fire]", 6) == 0)
                 section = SEC_FIRE;
+            else if (strncmp(p, "[fpv]", 5) == 0)
+                section = SEC_FPV;
+            else if (strncmp(p, "[beams]", 7) == 0)
+                section = SEC_BEAMS;
             else
                 section = SEC_NONE;
             continue;
@@ -859,6 +924,14 @@ void hwr_lights_load(const char *path)
             parse_upscale_line(p);
         } else if (section == SEC_FIRE) {
             parse_fire_line(p);
+        } else if (section == SEC_FPV) {
+            parse_fpv_line(p);
+        } else if (section == SEC_BEAMS) {
+            float fv;
+            if (sscanf(p, "overhead_scale = %f", &fv) == 1) {
+                if (fv < 0.05f) fv = 0.05f;
+                hwr_defaults.beam_overhead_scale = fv;
+            }
         }
     }
     fclose(f);

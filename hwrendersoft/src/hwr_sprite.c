@@ -784,6 +784,7 @@ static const char *spr_vert_src =
     "uniform vec2 uCentre;\n"
     "uniform vec3 uCtr;\n"
     "uniform int  uPersp;\n"
+    HWR_FPV_GLSL
     "out vec2 vUV;\n"
     "out vec3 vWorldPos;\n"
     "out float vShade;\n"
@@ -819,7 +820,11 @@ static const char *spr_vert_src =
     "     * the FLOOR pass away instead - see HWR_FLOOR_DEPTH_PUSHBACK in\n"
     "     * hwr_floor.c; the two sum to the old 512-unit floor margin. */\n"
     "    float ndc_z = clamp((aDepth - 64.0) / 65536.0, -1.0, 1.0);\n"
-    "    gl_Position = vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
+    "    /* FPV: spr_build stores the depth bias itself in aDepth. */\n"
+    "    /* One gl_Position write only: NVIDIA (621.01) interpolates the\n"
+    "     * outputs with the first write's w when it is overwritten. */\n"
+    "    gl_Position = (uFpv == 1) ? fpv_clip(aPos, aDepth)\n"
+    "        : vec4(sx/uCentre.x - 1.0, 1.0 - sy/uCentre.y, ndc_z, 1.0);\n"
     "}\n";
 
 static const char *spr_frag_src =
@@ -977,6 +982,7 @@ static const char *shadow_vert_src =
     "uniform vec2 uCentre;\n"
     "uniform vec3 uCtr;\n"
     "uniform int  uPersp;\n"
+    HWR_FPV_GLSL
     "out vec2 vUV;\n"
     "void main(){\n"
     "    float dx = aPos.x - uCtr.x;\n"
@@ -1006,7 +1012,10 @@ static const char *shadow_vert_src =
                                         the shadow does not bleed onto walls standing on the
                                         same tile; the two still sum to the ~655-unit floor
                                         separation that stopped the 60fps flicker. */
-    "    gl_Position = vec4((uCentre.x + shx)/uCentre.x - 1.0, 1.0 - (uCentre.y - shy)/uCentre.y, ndc_z, 1.0);\n"
+    "    /* One gl_Position write only: NVIDIA (621.01) interpolates the\n"
+    "     * outputs with the first write's w when it is overwritten. */\n"
+    "    gl_Position = (uFpv == 1) ? fpv_clip(aPos, -196.0)\n"
+    "        : vec4((uCentre.x + shx)/uCentre.x - 1.0, 1.0 - (uCentre.y - shy)/uCentre.y, ndc_z, 1.0);\n"
     "    vUV = aUV;\n"
     "}\n";
 
@@ -1033,6 +1042,7 @@ static const char *psh_vert_src =
     "uniform vec2 uCentre;\n"
     "uniform vec3 uCtr;\n"
     "uniform int  uPersp;\n"
+    HWR_FPV_GLSL
     "out vec2 vUV;\n"
     "out float vOpacity;\n"
     "void main(){\n"
@@ -1063,7 +1073,10 @@ static const char *psh_vert_src =
                                         the shadow does not bleed onto walls standing on the
                                         same tile; the two still sum to the ~655-unit floor
                                         separation that stopped the 60fps flicker. */
-    "    gl_Position = vec4((uCentre.x + shx)/uCentre.x - 1.0, 1.0 - (uCentre.y - shy)/uCentre.y, ndc_z, 1.0);\n"
+    "    /* One gl_Position write only: NVIDIA (621.01) interpolates the\n"
+    "     * outputs with the first write's w when it is overwritten. */\n"
+    "    gl_Position = (uFpv == 1) ? fpv_clip(aPos, -196.0)\n"
+    "        : vec4((uCentre.x + shx)/uCentre.x - 1.0, 1.0 - (uCentre.y - shy)/uCentre.y, ndc_z, 1.0);\n"
     "    vUV = aUV;\n"
     "    vOpacity = aOpacity;\n"
     "}\n";
@@ -1384,6 +1397,7 @@ static void spr_setup_program(const HwrCamera *cam,
     glDisable(GL_BLEND);
 
     glUseProgram(spr_prog);
+    hwr_fpv_uniforms(spr_prog, cam);
     glUniform1f(spr_loc_alpha, 1.0f);   /* opaque; translucent pass overrides */
     glUniform1i(spr_loc_unlit, 0);      /* opaque sprites are scene-lit */
     /* Cutout antialiasing is only meaningful with samples to spread the
@@ -1498,8 +1512,11 @@ static float hwr_billboard_dist_scale(const HwrCamera *cam, float bx, float by, 
     float zoom = (zoom_ref > 0.0f) ? unscaled_scale / zoom_ref : 1.0f;
     float cdx, cdy, cdz, cfb, s, mult;
     /* Zoom factor always applies (even at full strength / non-persp mode);
-     * only the perspective cancel/dampen below is gated. */
-    if (cam->perspective != 5 || strength >= 0.999f)
+     * only the perspective cancel/dampen below is gated. In the first-person
+     * view the real projection does all the distance scaling, and base size
+     * (proportional to 1/scale) times zoom (proportional to scale) is the
+     * zoom-independent world size we want. */
+    if (cam->fpv || cam->perspective != 5 || strength >= 0.999f)
         return zoom;   /* nothing to cancel: flat mode or full strength requested */
     cdx = bx - cam->cx;
     cdy = by - cam->cy8;
@@ -1541,6 +1558,19 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
 {
     HwrCamera cam = *camp;
     int i;
+    /* First-person: raise each billboard by [fpv] sprite_lift source sprite
+     * pixels. The atlas tile may be an upscaled bake, so divide its height by
+     * the bake factor to get the sprite's own pixel height. */
+    float fpv_lift_px = 0.0f;
+    int fpv_bake_up = 1;
+    if (cam.fpv) {
+        HwrLightDefaults sd = hwr_lights_defaults();
+        fpv_lift_px = sd.fpv_sprite_lift;
+        fpv_bake_up = (sd.sprite_filter == 2) ? 3
+                    : (sd.sprite_filter == 1 ? sd.sprite_scale : 1);
+        if (fpv_bake_up < 1)
+            fpv_bake_up = 1;
+    }
     spr_vcount = 0;
     spr_icount = 0;
     for (i = 0; i < nbill && spr_vcount + 4 <= SPR_MAX_VERTS; i++) {
@@ -1570,6 +1600,13 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
             ((bb->flags & HWR_BILLBOARD_UNLIT) != 0) != want_unlit)
             continue;
 
+        /* First-person: our own muzzle flash / hit glow sits on the eye and
+         * would fill the screen. */
+        if (cam.fpv && (bb->flags & (HWR_BILLBOARD_TRANSLUCENT | HWR_BILLBOARD_ADDITIVE))) {
+            float ex = bb->x - cam.fpv_eye[0], ez = bb->z - cam.fpv_eye[2];
+            if (ex * ex + ez * ez < 80.0f * 80.0f)
+                continue;
+        }
         hwr_atlas_uv(bb->sprite, &u0, &v0, &u1, &v1);
         hwr_atlas_size(bb->sprite, &sw, &sh);
         if (sw <= 0 || sh <= 0)
@@ -1600,7 +1637,10 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
         {
             float right_norm = sqrtf(cam.d14 * cam.d14 + cam.d10 * cam.d10);
             float rx, rz;
-            if (right_norm > 0.0001f) {
+            if (cam.fpv) {
+                rx = cam.fpv_right[0];
+                rz = cam.fpv_right[2];
+            } else if (right_norm > 0.0001f) {
                 rx = cam.d14 / right_norm;
                 rz = -cam.d10 / right_norm;
             } else {
@@ -1631,6 +1671,8 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
                 cx = ax + bb->anchor_ratio_x * hw * rx;
                 cz = az + bb->anchor_ratio_x * hw * rz;
                 cy = ay + bb->anchor_ratio_y * hh;
+                if (fpv_lift_px != 0.0f && sh >= fpv_bake_up)
+                    cy += fpv_lift_px * 2.0f * hh * (float)fpv_bake_up / (float)sh;
             }
             float verts[4][3] = {
                 {cx - rx * hw, cy - hh, cz - rz * hw},
@@ -1644,6 +1686,11 @@ static void spr_build(HwrBillboard *billboards, int nbill, const HwrCamera *camp
                 centre_scrd = 16384.0f * centre_scrd / (centre_scrd + 16384.0f);
             if (bb->flags & HWR_BILLBOARD_ONTOP)
                 centre_scrd -= 768.0f;
+            /* FPV: the vertex shader takes aDepth as a view-space bias
+             * instead (see fpv_clip): the same -64 forward epsilon, plus the
+             * ONTOP lift. */
+            if (cam.fpv)
+                centre_scrd = (bb->flags & HWR_BILLBOARD_ONTOP) ? -832.0f : -64.0f;
             int base = spr_vcount;
             int k;
             for (k = 0; k < 4; k++) {
@@ -1927,6 +1974,7 @@ int hwr_shadows_render(void)
         glDepthFunc(0x0203); /* GL_LEQUAL */
         glDepthMask(GL_FALSE);
         glUseProgram(shd_prog);
+        hwr_fpv_uniforms(shd_prog, &cam);
         glUniform1f(shd_loc_d10, cam.d10);
         glUniform1f(shd_loc_d14, cam.d14);
         glUniform1f(shd_loc_d18, cam.d18);
@@ -2216,6 +2264,7 @@ int hwr_shadows_render(void)
             glDepthFunc(0x0203); /* GL_LEQUAL — see blob shadow pass above */
             glDepthMask(GL_FALSE);
             glUseProgram(psh_prog);
+            hwr_fpv_uniforms(psh_prog, &cam);
             glUniform1f(psh_loc_d10, cam.d10);
             glUniform1f(psh_loc_d14, cam.d14);
             glUniform1f(psh_loc_d18, cam.d18);

@@ -86,6 +86,17 @@ typedef struct {
                          * (cx,cz), in the same units as cx/cz (tile<<8). Lets
                          * the sun shadow map size its ortho frustum to the
                          * actual render area instead of a fixed box. */
+    /* First-person view. When fpv is set, every world-geometry vertex shader
+     * replaces the isometric transform_shpoint reproduction above with a true
+     * perspective projection (fpv_proj * fpv_view, column-major, GL clip
+     * space), and billboards face fpv_right instead of the isometric right
+     * vector. The isometric fields stay filled (from the hidden SW camera) for
+     * the passes that still key off them (tile window, sun frustum). */
+    int   fpv;
+    float fpv_view[16];
+    float fpv_proj[16];
+    float fpv_right[3];
+    float fpv_eye[3];
 } HwrCamera;
 
 /** A batch of geometry: indexed triangles over a shared vertex array.

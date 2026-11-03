@@ -37,9 +37,11 @@ contains none of the original game data.
 Your original `syndwarsfx.exe` is untouched, so the software renderer stays
 available; the two can live side by side.
 
-The archive carries exactly one settings file, `conf/fx3d.ini` — the renderer's
-own. Everything else in `conf/` (`rules.ini`, the mission, weapon and panel
-files) comes from your base installation and is left untouched.
+The archive carries one settings file, `conf/fx3d.ini` — the renderer's own —
+plus the in-mission panel layouts (`conf/panel*.ini`, `conf/pop*.ini`) that this
+executable expects; with older layouts the minimap does not appear. Everything
+else in `conf/` (`rules.ini`, the mission and weapon files) comes from your base
+installation and is left untouched.
 
 > **If you have tuned `conf/fx3d.ini` yourself**, copy it somewhere safe before
 > unzipping. The package ships a fresh one and will replace yours.
@@ -174,6 +176,10 @@ Make sure you are editing the `conf/fx3d.ini` inside the folder you actually run
 the game from — not one in a build or source tree. If the game cannot open the
 file at all it says so in `error.log` and falls back to the compiled-in defaults,
 which look the same, so a wrong path is easy to miss.
+
+**The minimap (scanner) is missing in missions.**
+Your `conf/panel*.ini` and `conf/pop*.ini` are older than this executable and
+have no scanner panel. Copy those files from the package over yours again.
 
 **Sprite outlines look jagged even with anti-aliasing on.**
 Sprites are cut out with an alpha test, so ordinary MSAA cannot smooth them. Set

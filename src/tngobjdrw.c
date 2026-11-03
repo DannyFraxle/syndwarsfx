@@ -676,6 +676,15 @@ void build_laser_elec(struct Thing *p_thing)
     struct Thing *p_owntng;
 
     p_owntng = &things[p_thing->Owner];
+    /* FX3D first-person: the bolt build_electricity draws is generated in
+     * screen space; also hand the renderer its world endpoints (world=2,
+     * glow=3 = electric), from the shooter's feet to the target, so it can be
+     * drawn as a 3D zig-zag in that view. */
+    hwr_capture_beam(2, colour_lookup[ColLU_BLUE], 1,
+      PRCCOORD_TO_MAPCOORD(p_owntng->X),
+      8 * (PRCCOORD_TO_YCOORD(p_owntng->Y) >> 3) - 8 * engn_yc,
+      PRCCOORD_TO_MAPCOORD(p_owntng->Z),
+      p_thing->VX, 8 * p_thing->VY - 8 * engn_yc, p_thing->VZ, 3);
     if (p_thing->State != 0)
     {
         build_electricity(

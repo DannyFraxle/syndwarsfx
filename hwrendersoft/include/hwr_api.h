@@ -218,6 +218,12 @@ void hwr_ssao_reflect_config(int enable, float strength,
  *  water-reflection ray-march can project world points back to screen UVs
  *  (reproduces transform_shpoint). Call once per frame before hwr_ssao_resolve;
  *  hwr_floor's fl_setup_program already does this. */
+/** First-person camera for the AO and water-reflection passes: on = 1 with the
+ *  column-major view-projection, the eye and the unit forward direction, or 0
+ *  to go back to the isometric camera from hwr_ssao_set_camera(). */
+void hwr_ssao_set_fpv(int on, const float vp[16], const float eye[3],
+    const float fwd[3]);
+
 void hwr_ssao_set_camera(float d10, float d14, float d18, float d1c,
     float scale, float centre_x, float centre_y,
     float cx, float cy8, float cz, int perspective);
@@ -238,6 +244,21 @@ void hwr_ssao_resolve(void);
  *  is inactive (the back buffer already holds the scene depth). Call after
  *  hwr_ssao_resolve(), before hwr_beams_render(). */
 void hwr_ssao_blit_depth(void);
+
+/** First-person view: keep the G-buffer path but skip the AO and water
+ *  reflection passes (both are built on the isometric projection). */
+void hwr_ssao_set_passthrough(int on);
+
+/** First-person crosshair: read the scene depth (0..1) under the centre of
+ *  the drawable. Call after hwr_ssao_blit_depth(), when the back buffer holds
+ *  the scene depth whichever path drew it. Returns 0 if it could not read. */
+int hwr_fpv_centre_depth(float *out_depth);
+
+/** Read the G-buffer world position (xyz, w = surface tag; all zero where
+ *  nothing was drawn) at drawable fraction (fx, fy), origin bottom-left.
+ *  Exact whatever depth bias the pass used. Call after hwr_ssao_resolve().
+ *  Returns 0 when the G-buffer path is not active this frame. */
+int hwr_ssao_read_world_pos(float fx, float fy, float out[4]);
 
 /** Nonzero when the SSAO G-buffer (MRT: colour @0 + world-position @1) is the
  *  bound draw target between hwr_ssao_begin() and hwr_ssao_resolve(). Blended
@@ -261,6 +282,10 @@ unsigned int hwr_ssao_position_texture(void);
  *  dot(P - ctr, dir) is the view depth: 0 at the screen-centre look-at point,
  *  growing into the distance. This is what distance fog ramps on. */
 void hwr_ssao_get_view(float ctr[3], float dir[3]);
+
+/** Nonzero while the first-person camera is set (hwr_ssao_set_fpv); fills
+ *  its eye position. */
+int hwr_ssao_fpv_eye(float eye[3]);
 
 /** Configure the directional sun and shadow map (from fx3d.ini [sun]).
  *  enable toggles the whole shadow-map path; brightness is the lit-ground
