@@ -59,7 +59,7 @@ enum LoginControlStates {
     LognCt_Unkn2,
     LognCt_Unkn3,
     LognCt_Unkn4,
-    LognCt_Unkn5,
+    LognCt_NetStarted,
     LognCt_Unkn6,
     LognCt_Unkn7,
     LognCt_Unkn8,
@@ -96,15 +96,6 @@ enum OpenMissionEndStatus {
   OMiSta_CampaignDone,
 };
 
-enum MissionFMVPlay {
-    MPly_Intro,
-    MPly_MissiComplete,
-    MPly_MissiFail,
-    MPly_MPartComplete,
-    MPly_GameOver,
-    MPly_Outro,
-};
-
 struct Thing;
 
 struct BezierPt { // sizeof=28
@@ -120,6 +111,16 @@ struct LevelDef {
   ubyte field_2B;
 };
 
+struct LoginControl { // sizeof=0x0a
+    ubyte lcunkn0;
+    ubyte State;
+    ubyte TechLevel;
+    ubyte Faction;
+    u32 Money;
+    sbyte City;
+    ubyte Team;
+};
+
 struct UnkPlayerGroup {
     ubyte AgentWeapons[4];
     short AgentOwners[4];
@@ -132,27 +133,16 @@ struct UnkPlayerGroup {
 
 extern char session_name[20];
 extern char user_name[50];
-extern char unkn2_names[8][16];
 
 extern ubyte in_network_game;
 extern ubyte is_single_game;
 extern ubyte cmdln_colour_tables;
 extern ubyte cmdln_param_bcg;
-extern ubyte keyboard_mode_direct;
-extern long map_editor;
 
-extern ubyte login_control__State;
-extern ulong login_control__Money;
-extern sbyte login_control__City;
-extern ubyte login_control__TechLevel;
-extern ubyte byte_181183;
-extern ubyte byte_181189;
+//TODO do something with the array - currently only 1st element is in use
+extern struct LoginControl login_control[4];
 
-extern ubyte cmdln_param_n;
 extern ubyte exit_game;
-extern ubyte input_char;
-
-extern ulong active_flags_general_unkn01;
 
 extern long unkn01_downcount;
 extern long unkn01_pos_x;
@@ -161,126 +151,38 @@ extern long unkn01_pos_y;
 extern ushort current_map;
 extern short current_level;
 
-extern void *engine_mem_alloc_ptr;
-extern u32 engine_mem_alloc_size;
-
-extern long navi2_unkn_counter;
-extern long navi2_unkn_counter_max;
-
 extern ubyte *scratch_buf1;
-
-extern ushort game_level_unique_id;
-extern ubyte game_level_unkn1[40];
-extern ubyte game_level_unkn2[40];
 
 extern ushort word_1531E0;
 
-extern struct UnknBezEdit *bezier_pts;
-extern ushort next_bezier_pt;
-extern ubyte *spare_map_buffer;
-extern ushort word_176E38;
-
-extern ubyte net_service_started;
-extern ubyte linear_vec_pal[256];
-extern ulong nsta_size;
-
-extern short *dword_1C529C[6];
-extern short *landmap_2B4;
-
-extern ubyte *memload;
-#define memload_len 16384
-
-extern ubyte byte_1C83D1;
-extern ubyte net_host_player_no;
 extern ubyte byte_1C6D4A;
-extern ubyte byte_1C6DDC[5];
 extern ushort word_1C8446;
-extern ushort unkn3de_len;
 
-extern ubyte background_type;
 extern ubyte old_screentype;
 extern ubyte screentype;
-extern long data_155704;
-extern ubyte data_1c498d;
-extern ubyte mouse_sprite_anim_frame;
-extern char *outro_text_s;
-extern char *outro_text_z;
-extern long data_1dd91c;
-extern ubyte unkn_flags_01;
-extern long outro_credits_enabled;
-extern long outro_unkn02;
-extern long outro_unkn03;
-extern long people_groups_count;
-extern long data_1ddb68;
-
-extern ubyte debug_hud_collision;
-
-extern char *people_credits_desc[];
-extern char *people_credits_groups[];
-
-extern char *mission_briefing_text;
-#define mission_briefing_text_len 16384
 
 extern sbyte mission_result;
 
-extern char *weapon_text;
-#define weapon_text_len 32768
-
-extern ubyte scientists_lost;
-extern ulong new_mods_researched;
-extern ulong new_weapons_researched;
-extern ubyte redraw_screen_flag;
-
-extern sbyte byte_15516C;
-extern sbyte byte_15516D;
-extern ubyte byte_1C5C28[8];
+extern ubyte net_player_teams[8];
 extern long dword_153194;
-extern ulong starting_cash_amounts[8];
-extern sbyte unkn_city_no;
-extern ubyte group_types[8];
-extern ubyte byte_1C4AA3;
-extern ubyte net_unkn_pos_02;
-extern ubyte data_1c4aa2;
+
+extern ubyte group_factions[8];
 extern ubyte start_into_mission;
 extern ubyte edit_flag;
 extern ubyte change_screen;
-extern ubyte restore_savegame;
-extern ubyte current_drawing_mod;
-extern ubyte mod_draw_states[4];
-extern ubyte new_current_drawing_mod;
-extern ubyte refresh_equip_list;
-extern ubyte flic_mods[5];
-extern ubyte old_flic_mods[5];
-extern ubyte reload_background_flag;
 
 extern struct LevelDef level_def;
 
 /** Index of the local user who controls mouse. */
 extern ubyte mouser;
-extern long dword_1AA5C4;
-extern long dword_1AA5C8;
 
 extern ushort next_mission;
-extern ushort replay_intro_timer;
-
-extern sbyte selected_agent;
 
 extern int mouse_map_x;
 extern int mouse_map_y;
 extern int mouse_map_z;
 
-extern ubyte game_gfx_advanced_lights;
-extern ubyte game_billboard_movies;
-extern ubyte game_gfx_deep_radar;
-extern ubyte byte_1C4A6F;
-
-extern char net_unkn2_text[];
-extern char brief_netscan_cost_text[];
 extern char *misc_text[5];
-
-extern ubyte game_system_screen;
-
-extern ubyte execute_commands;
 
 // To be replaced by LbArcTanAngle()
 short arctan(int dx, int dz);
@@ -296,28 +198,23 @@ TbBool game_setup(void);
 void game_process(void);
 void game_reset(void);
 void host_reset(void);
-void init_variables(void);
+void global_date_new_game_reset(void);
+void init_unkn6_adjustable_variables(void);
 void init_agents(void);
 void srm_reset_research(void);
 void net_new_game_prepare(void);
-
-void my_preprocess_text(char *text);
+void change_current_map(ushort mapno);
 
 TbBool player_try_spend_money(long cost);
 void campaign_new_game_prepare(void);
 
-void process_sound_heap(void);
 void update_danger_music(ubyte a1);
 
 void check_mouse_overvehicle(struct Thing *p_thing, ubyte target_assign);
 
-void draw_new_panel(void);
-
 void update_map_thing_and_traffic_refs(void);
 void unkn_lights_processing(void);
 void bang_set_detail(int a1);
-int sub_73C64(char *a1, ubyte a2);
-void func_6fd1c(int a1, int a2, int a3, int a4, int a5, int a6, ubyte a7);
 
 void ingame_palette_reload(void);
 void game_set_cam_track_thing_xz(ThingIdx thing);

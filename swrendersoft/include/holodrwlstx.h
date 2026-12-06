@@ -1,14 +1,14 @@
 /******************************************************************************/
 // Syndicate Wars Fan Expansion, source port of the classic game from Bullfrog.
 /******************************************************************************/
-/** @file engintext.h
- *     Header file for engintext.c.
+/** @file holodrwlstx.h
+ *     Header file for holodrwlstx.c.
  * @par Purpose:
- *     Drawing text on screen within the game engine.
+ *     Drawlists execution for the holographic projector menu.
  * @par Comment:
  *     Just a header file - #defines, typedefs, function prototypes etc.
  * @author   Tomasz Lis
- * @date     19 Apr 2022 - 27 Aug 2023
+ * @date     16 May 2024 - 23 Sep 2026
  * @par  Copying and copyrights:
  *     This program is free software; you can redistribute it and/or modify
  *     it under the terms of the GNU General Public License as published by
@@ -16,8 +16,8 @@
  *     (at your option) any later version.
  */
 /******************************************************************************/
-#ifndef ENGINTEXT_H
-#define ENGINTEXT_H
+#ifndef HOLODRWLSTX_H
+#define HOLODRWLSTX_H
 
 #include "bftypes.h"
 
@@ -25,15 +25,13 @@
 extern "C" {
 #endif
 /******************************************************************************/
+
 #pragma pack(1)
 
 
 #pragma pack()
 /******************************************************************************/
-TbBool AppTextDrawMissionChatMessage(int posx, int *posy, int plyr, int timer,
-  const char *text);
 
-TbBool AppTextDrawMissionStatus(int posx, int posy, const char *text);
 /******************************************************************************/
 #ifdef __cplusplus
 }

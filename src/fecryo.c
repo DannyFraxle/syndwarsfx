@@ -31,7 +31,6 @@
 #include "app_gentab.h"
 #include "app_sprite.h"
 #include "specblit.h"
-#include "campaign.h"
 #include "cybmod.h"
 #include "display.h"
 #include "embedanim.h"
@@ -67,14 +66,18 @@ ubyte byte_1DDC40 = 0;
  */
 ubyte current_frame = 0;
 
-extern short word_15511E; // = -1;
-extern ubyte byte_155174; // = 166;
-extern ubyte byte_155175[];
-extern ubyte byte_155180; // = 109;
-extern ubyte byte_155181[];
-extern ubyte cheat_research_cybmods;
-extern ubyte byte_1C4978;
-extern ubyte byte_1C4979;
+ubyte flic_mods[5];
+ubyte old_flic_mods[5];
+ubyte mod_draw_states[4];
+
+short word_15511E = -1;
+
+ubyte cheat_research_cybmods = 0;
+ubyte byte_1C4978 = 0;
+ubyte byte_1C4979 = 0;
+
+ubyte current_drawing_mod;
+ubyte new_current_drawing_mod;
 
 // Shared with equip screen
 extern char equip_cost_text[20];
@@ -84,13 +87,6 @@ extern struct ScreenInfoBox equip_cost_box;
 extern struct ScreenButton equip_offer_buy_button;
 struct ScreenButton equip_all_agents_button = {0};
 struct ScreenShape equip_agent_select_shapes[5] = {0};
-
-ubyte ac_do_cryo_offer_cancel(ubyte click);
-ubyte ac_show_cryo_agent_list(struct ScreenTextBox *box);
-ubyte ac_show_cryo_cybmod_list_box(struct ScreenTextBox *box);
-ubyte ac_do_cryo_all_agents_set(ubyte click);
-void ac_weapon_flic_data_to_screen(void);
-ubyte do_equip_offer_buy(ubyte click);
 
 ubyte selected_mod = 0;
 
@@ -211,7 +207,7 @@ void cryo_display_box_redraw(struct ScreenTextBox *p_box)
 
         p_box->TextTopLine = 0;
         p_box->Lines = 0;
-        p_box->Text = &weapon_text[cybmod_text_index[selected_mod]];
+        p_box->Text = cybmod_description_text(selected_mod);
         lbFontPtr = small_font;
         p_box->LineHeight = byte_197160 + my_char_height('A');
         lbFontPtr = p_box->Font;
@@ -338,8 +334,8 @@ ubyte do_equip_offer_buy_cybmod(ubyte click)
         }
 
         if (added) {
-            ingame.Expenditure += cost;
             ingame.Credits -= cost;
+            ingame.Expenditure += cost;
             nbought++;
         }
     }
@@ -372,7 +368,7 @@ ubyte do_equip_offer_buy_cybmod(ubyte click)
 
     if (nbought > 0)
     {
-        if ((login_control__State == LognCt_Unkn5) && ((net_game_play_flags & NGPF_Unkn08) != 0)) {
+        if ((login_control[0].State == LognCt_NetStarted) && ((net_game_play_flags & NGPF_Unkn08) != 0)) {
             net_schedule_player_cryo_equip_sync();
         }
         selected_mod = 0;
@@ -1250,7 +1246,7 @@ ubyte show_cryo_agent_list(struct ScreenTextBox *p_box)
           {
               lbDisplay.LeftButton = 0;
 
-              if (login_control__State != LognCt_Unkn5) {
+              if (login_control[0].State != LognCt_NetStarted) {
                   PlayerInfo *p_locplayer;
 
                   play_sample_using_heap(0, 111, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_NO, 2u);
@@ -1280,7 +1276,7 @@ ubyte show_cryo_agent_list(struct ScreenTextBox *p_box)
           {
               lbDisplay.LeftButton = 0;
 
-              if (login_control__State != LognCt_Unkn5 && selected_agent != -1) {
+              if (login_control[0].State != LognCt_NetStarted && selected_agent != -1) {
                   play_sample_using_heap(0, 111, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_NO, 2u);
 
                   switch_local_player_agents(plagent1, selected_agent);
@@ -1318,17 +1314,7 @@ ubyte show_cryo_agent_list(struct ScreenTextBox *p_box)
       {
           const char *text;
 
-          if (background_type == 1)
-          {
-              if ((cryo_agents.Sex & (1 << plagent1)) != 0)
-                  text = gui_strings[227 + cryo_agents.RandomName[plagent1]];
-              else
-                  text = gui_strings[177 + cryo_agents.RandomName[plagent1]];
-          }
-          else
-          {
-              text = gui_strings[77 + cryo_agents.RandomName[plagent1]];
-          }
+          text = get_cryo_agent_name(plagent1);
           draw_text_purple_list2(30, pos_y + 6, text, 0);
       }
       lbDisplay.DrawFlags = 0;
@@ -1345,7 +1331,7 @@ TbBool cybmod_available_for_purchase(short mtype)
     p_locplayer = &players[local_player_no];
 
     if (!is_research_cymod_completed(mtype)
-      && ((login_control__State != LognCt_Unkn5) || mod_tech_level[mtype] > login_control__TechLevel))
+      && ((login_control[0].State != LognCt_NetStarted) || mod_tech_level[mtype] > login_control[0].TechLevel))
         return false;
 
     if (selected_agent < 0)
@@ -1399,7 +1385,7 @@ void draw_display_box_content_mod(struct ScreenTextBox *p_box)
             p_box->TextFadePos++;
         else
             embanim_do_next_frame(AniSl_EQVIEW);
-        draw_flic_purple_list(ac_weapon_flic_data_to_screen);
+        draw_flic_purple_list(weapon_flic_data_to_screen);
         break;
     }
 }
@@ -1866,6 +1852,7 @@ void reset_cryo_screen_player_state(void)
 {
     selected_mod = 0;
     selected_agent = 0;
+    cryo_agent_list_box.Lines = 0;
 }
 
 void switch_shared_equip_screen_buttons_to_cybmod(void)

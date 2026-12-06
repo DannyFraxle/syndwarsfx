@@ -63,9 +63,9 @@
 #include "enginprops.h"
 #include "engintxtrmap.h"
 
-#include "linksmk.h"
 #include "bat.h"
 #include "bmbang.h"
+#include "devcreds.h"
 #include "svesa.h"
 #include "swlog.h"
 #include "bflib_vidraw.h"
@@ -75,6 +75,7 @@
 #include "dos.h"
 #include "drawshape.h"
 #include "drawtext.h"
+#include "drawtext_wrp.h"
 #include "embedanim.h"
 #include "enginbckt.h"
 #include "engindrwlstm_wrp.h"
@@ -89,7 +90,6 @@
 #include "enginsngtxtr.h"
 #include "enginpeff.h"
 #include "enginshadws.h"
-#include "engintext.h"
 #include "engintrns.h"
 #include "enginzoom.h"
 #include "game_data.h"
@@ -115,6 +115,7 @@
 #include "feshared.h"
 #include "festorage.h"
 #include "feworld.h"
+#include "fmvplay.h"
 #include "hud_panecfg.h"
 #include "hud_panel.h"
 #include "purpldrw.h"
@@ -148,6 +149,7 @@
 #include "command.h"
 #include "packetfe.h"
 #include "player.h"
+#include "plyr_net.h"
 #include "plyr_usrinp.h"
 #include "plyr_packet.h"
 #include "research.h"
@@ -167,18 +169,13 @@
 #include "wrcities.h"
 #include "fpv.h"
 
-/** Expected sizes for font DAT/TAB files for resolution 320x200.
- * Each file has 205 sprites, TAB has 6 bytes per entry, DAT varies to use empirical value.
- */
-#define EXPECTED_FONT_DAT_TAB_SIZE_8 (205 * 6 + 205 * 34)
-
-/** Expected sizes for translation strings TXT files.
- */
-#define EXPECTED_LANG_TXT_SIZE 8000
-
 /** How many game turns should pass before intro is replayed.
  */
 #define INTRO_REPLAY_TURNS 1100
+
+/** Length of train railcar for carrying passengers, the 3D object.
+ */
+#define TRAIN_CARRY_LENGTH 550
 
 /** details on how much and how fast to rotate/tilt/zoom the camera.
  */
@@ -201,8 +198,6 @@ enum ReloadMenuFlags {
     RelMnuF_BriefScanner = 0x02,
     RelMnuF_ScrBoxesFull = 0x04,
 };
-
-#define OUTRO_HOT_CHARS_COUNT 8
 
 #pragma pack(1)
 
@@ -230,8 +225,6 @@ long dword_153194 = 0x100;
 
 ushort word_1531E0 = 1;
 
-ushort next_mission = 1;
-
 ulong stored_l3d_next_object;
 ulong stored_l3d_next_object_face3;
 ulong stored_l3d_next_object_face4;
@@ -242,31 +235,35 @@ ulong stored_l3d_next_floor_texture;
 ulong stored_l3d_next_local_mat;
 ulong stored_level3d_inuse;
 
-extern int data_1c8428;
+TbPixel linear_vec_pal[PALETTE_8b_COLORS];
+
+int data_1c8428;
 const char *primvehobj_fname = "qdata/primveh.obj";
 
 extern s32 dword_152E38[5]; // = {-1, -1, -1, -1, -1,};
 
-extern short word_1C6E08;
-extern short word_1C6E0A;
+u32 active_flags_general_unkn01 = 0;
+
+ubyte mouse_sprite_anim_frame;
+ushort replay_intro_timer = 0;
 
 extern long dword_1DDECC;
 
-u32 engine_mem_alloc_size = 5900000;
-
 extern struct GamePanel unknstrct7_arr2[];
 
-extern long gamep_unknval_10;
-extern long gamep_unknval_11;
-extern long gamep_unknval_12;
-extern long nav_stats__ThisTurn;
-extern long gamep_unknval_14;
-extern long gamep_unknval_15;
-extern long gamep_unknval_16;
+ubyte mouser = 0;
 
-extern long dword_155010;
-extern long dword_155014;
-extern long dword_155018;
+s32 gamep_unknval_10 = 0;
+s32 gamep_unknval_11 = 0;
+s32 gamep_unknval_12 = 0;
+u32 nav_stats__ThisTurn = 0;
+s32 gamep_unknval_14 = 0;
+s32 gamep_unknval_15 = 0;
+s32 gamep_unknval_16 = 0;
+
+s32 flyby_cam_x = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 0);
+s32 flyby_cam_z = TILE_TO_MAPCOORD(MAP_TILE_HEIGHT/2, 0);
+s32 flyby_cam_y = TILE_TO_MAPCOORD(0, 50);
 
 ubyte simulated_mouse_click;
 ubyte clear_left_button;
@@ -279,21 +276,40 @@ int mouse_map_x = 0x3200;
 int mouse_map_y = 0;
 int mouse_map_z = 0x3200;
 
-extern short last_map_for_lights_func_11;
+struct LoginControl login_control[4];
 
-extern char unknmsg_str[100];
-extern short word_1774E8[2 * 150];
+struct LevelDef level_def;
 
-char *data_15319c = unknmsg_str;
+sbyte mission_result;
+char mission_status_text[100];
 
-extern long dword_1AAB74;
-extern long dword_1AAB78;
-extern ushort word_1AABD0;
+ubyte net_player_teams[8];
+ubyte group_factions[8];
+ubyte byte_1C6D4A;
 
-extern struct OutroHotChar outro_hot_chars[OUTRO_HOT_CHARS_COUNT];
+s32 navi2_unkn_counter = 0;
+s32 navi2_unkn_counter_max = 0;
 
-//TODO this is not an extern only because I was unable to locate it in asm
-ushort next_bezier_pt = 1;
+s32 flyby_cam_yaw = 0;
+s32 flyby_cam_tilt = 0;
+ushort word_1AABD0 = 0;
+
+ubyte old_screentype;
+ubyte screentype = 0;
+ubyte data_1c498d = 0;
+
+ubyte exit_game = 0;
+
+ubyte in_network_game = 0;
+ubyte is_single_game = 0;
+ubyte cmdln_colour_tables = 0;
+ubyte cmdln_param_bcg = 0;
+
+ubyte start_into_mission = false;
+ubyte edit_flag = 0;
+ubyte change_screen = 0;
+
+ubyte input_char;
 
 const char *miss_end_sta_names[] = {
   "undecided state",
@@ -345,13 +361,7 @@ struct TbLoadFiles missionspr_load_files[] =
   { "",					(void **)NULL, 				(void **)NULL,				0, 0, 0 }
 };
 
-char unk_credits_text_s[] = "";
-char unk_credits_text_z[] = "";
-char unk_credits_text_p[] = "";
-
 ubyte reload_menu_flags = 0;
-
-void ac_purple_unkn1_data_to_screen(void);
 
 short arctan(int dx, int dz)
 {
@@ -470,12 +480,6 @@ void bang_set_detail(int a1)
         : : "a" (a1));
 }
 
-void FIRE_init_or_samples_init(void)
-{
-    asm volatile ("call ASM_FIRE_init_or_samples_init\n"
-        :  :  : "eax" );
-}
-
 /** Remains of some Bf debug stuff.
  */
 void debug_trace_setup(int place)
@@ -515,7 +519,6 @@ void colour_tables_ghost_fixup(void)
 
 TbBool game_setup_stuff(void)
 {
-    TbFileHandle fh;
     ushort i;
     TbBool ret;
 
@@ -523,14 +526,6 @@ TbBool game_setup_stuff(void)
     for (i = 0; i < PALETTE_8b_COLORS; i++)
         linear_vec_pal[i] = i;
     vec_pal = linear_vec_pal;
-
-    fh = LbFileOpen("data/nsta-0.ani", Lb_FILE_MODE_READ_ONLY);
-    if (fh != INVALID_FILE) {
-        nsta_size = LbFileSeek(fh, 0, Lb_FILE_SEEK_END);
-        LbFileClose(fh);
-    } else {
-        ret = false;
-    }
 
     if (display_palette != NULL) {
         colour_brown2 = LbPaletteFindColour(display_palette, 42, 37, 30);
@@ -605,526 +600,6 @@ void update_danger_music(ubyte a1)
         }
     }
     ingame.fld_unkC8B = 0;
-}
-
-void sprint_fmv_filename(ushort vid_type, char *fnbuf, ulong buflen)
-{
-    const char *fname;
-    PathInfo *pinfo;
-    struct Campaign *p_campgn;
-
-    fname = NULL;
-    switch (vid_type)
-    {
-    case MPly_Intro:
-        // Intro name is hard-coded, as it is played before any campaign is loaded
-        fname = "intro.smk";
-        pinfo = &game_dirs[DirPlace_LangData];
-        if (game_dirs[DirPlace_Sound].use_cd == 1)
-            sprintf(fnbuf, "%s%s/%s", cd_drive, pinfo->directory, fname);
-        else
-            sprintf(fnbuf, "intro/%s", fname);
-        break;
-    case MPly_MissiComplete:
-        switch (background_type)
-        {
-        case 0:
-            fname = "syn_mc.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        case 1:
-            fname = "zel-mc.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        default:
-            fnbuf[0] = '\0';
-            break;
-        }
-        break;
-    case MPly_MPartComplete:
-        switch (background_type)
-        {
-        case 0:
-            // TODO MAPNO case for a specific map, remove
-            if (current_map == 46)
-            {
-                fname = "syn_ele.smk";
-                pinfo = &game_dirs[DirPlace_LangData];
-                if (game_dirs[DirPlace_Data].use_cd == 1)
-                    sprintf(fnbuf, "%s%s/%s", cd_drive, pinfo->directory, fname);
-                else
-                    sprintf(fnbuf, "data/%s", fname);
-            }
-            else
-            {
-                fnbuf[0] = '\0';
-            }
-            break;
-        case 1:
-            // TODO MAPNO case for a specific map, remove
-            if (current_map == 46)
-            {
-                fname = "chu_ele.smk";
-                pinfo = &game_dirs[DirPlace_LangData];
-                if (game_dirs[DirPlace_Data].use_cd == 1)
-                    sprintf(fnbuf, "%s%s/%s", cd_drive, pinfo->directory, fname);
-                else
-                    sprintf(fnbuf, "data/%s", fname);
-            }
-            else
-            {
-                fnbuf[0] = '\0';
-            }
-            break;
-        default:
-            fnbuf[0] = '\0';
-            break;
-        }
-        break;
-    case MPly_MissiFail:
-        switch (background_type)
-        {
-        case 0:
-            fname = "syn_fail.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        case 1:
-            fname = "syn_fail.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        default:
-            fnbuf[0] = '\0';
-            break;
-        }
-        break;
-    case MPly_GameOver:
-        switch (background_type)
-        {
-        case 0:
-            fname = "syn_go.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        case 1:
-            fname = "zel-go.smk";
-            sprintf(fnbuf, "qdata/%s", fname);
-            break;
-        default:
-            fnbuf[0] = '\0';
-            break;
-        }
-        break;
-    case MPly_Outro:
-        p_campgn = &campaigns[background_type];
-        //TODO should support use_cd like intro
-        sprintf(fnbuf, "%s", p_campgn->OutroFMV);
-        break;
-    default:
-        fnbuf[0] = '\0';
-        break;
-    }
-}
-
-static void clear_smacker_skip_keys(void)
-{
-    clear_key_pressed(KC_SPACE);
-    clear_key_pressed(KC_RETURN);
-    clear_key_pressed(KC_ESCAPE);
-}
-
-void play_smacker(ushort vid_type)
-{
-    char fname[FILENAME_MAX];
-    u32 plyflags;
-    TbScreenMode scr_md_fmvid;
-    TbBool prepare_draw_on_last_frame;
-
-    update_danger_music(2);
-
-    sprint_fmv_filename(vid_type, fname, sizeof(fname));
-
-    // For outro, last frame of the video should stay on screen
-    // and the screen should be prepared for further drawing
-    prepare_draw_on_last_frame = (vid_type == MPly_Outro);
-
-    if ((vid_type == MPly_Intro) || (vid_type == MPly_Outro)) {
-        scr_md_fmvid = screen_mode_fmvid_lo;
-    } else {
-        scr_md_fmvid = screen_mode_fmvid_hi;
-    }
-
-    if (prepare_draw_on_last_frame) {
-        // If we need to prepare drawing after, do a full mode change
-        if (lbDisplay.ScreenMode != scr_md_fmvid)
-            setup_screen_mode(scr_md_fmvid);
-    } else {
-        // Do simple mode change, we will switch again after the video
-        // also skip the mode change entirely if no video to play
-        if ((lbDisplay.ScreenMode != scr_md_fmvid) && (fname[0] != '\0'))
-            setup_simple_screen_mode(scr_md_fmvid);
-    }
-    LbMouseChangeSprite(NULL);
-
-    plyflags = 0;
-
-    if (fname[0] != '\0') {
-        show_black_screen();
-        clear_smacker_skip_keys();
-        play_smk(fname, 13, plyflags);
-        smack_malloc_free_all();
-    }
-
-    if (prepare_draw_on_last_frame) {
-            struct Campaign *p_campgn;
-            short raw_w, raw_h;
-            short x, y;
-            raw_w = 300;
-            raw_h = 150;
-            x = (lbDisplay.GraphicsScreenWidth - raw_w) / 2;
-            y = (lbDisplay.GraphicsScreenHeight - raw_h) / 2 - 1;
-
-            p_campgn = &campaigns[background_type];
-            LbScreenClear(0);
-            cover_screen_rect_with_raw_file(x, y, raw_w, raw_h, p_campgn->OutroBkFn);
-
-            ingame_palette_load(0);
-            LbScreenWaitVbi();
-            LbPaletteSet(display_palette);
-            swap_wscreen();
-    } else {
-        show_black_screen();
-    }
-    game_hacky_update();
-    clear_smacker_skip_keys();
-}
-
-void play_smacker_then_back_to_engine(ushort vid_type)
-{
-    TbScreenMode bkpmode;
-
-    bkpmode = lbDisplay.ScreenMode;
-    play_smacker(vid_type);
-    setup_screen_mode(bkpmode);
-}
-
-void play_smacker_then_back_to_menu(ushort vid_type)
-{
-    stop_sample_using_heap(0, 122);
-    stop_sample_using_heap(0, 122);
-
-    play_smacker(vid_type);
-    setup_screen_mode(screen_mode_menu);
-
-    play_sample_using_heap(0, 122, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_4EVER, 3);
-    play_sample_using_heap(0, 122, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_4EVER, 3);
-}
-
-void play_intro(void)
-{
-    LOGSYNC("Starting");
-    if ( (cmdln_param_bcg || is_single_game) &&
-      ((ingame.Flags & GamF_SkipIntro) == 0))
-    {
-        // After this function, we return either to engine or to menu,
-        // depending on how the app was started
-        if (cmdln_param_bcg)
-            play_smacker_then_back_to_menu(MPly_Intro);
-        else
-            play_smacker_then_back_to_engine(MPly_Intro);
-    }
-}
-
-void outro_hot_chars_shift(void)
-{
-    ushort i;
-
-    for (i = 0; i < OUTRO_HOT_CHARS_COUNT - 1; i++)
-    {
-        LbMemoryCopy(&outro_hot_chars[i], &outro_hot_chars[i+1], sizeof(struct OutroHotChar));
-        if (outro_hot_chars[i].fade_lv > 32)
-            outro_hot_chars[i].fade_lv -= 4;
-    }
-    outro_hot_chars[OUTRO_HOT_CHARS_COUNT - 1].chr = 0;
-}
-
-char func_cc638(const char *text1, const char *text2)
-{
-    char ret;
-    asm volatile ("call ASM_func_cc638\n"
-        : "=r" (ret) : "a" (text1), "d" (text2));
-    return ret;
-}
-
-void screen_dark_curtain_down(void)
-{
-#if 0
-    asm volatile ("call ASM_screen_dark_curtain_down\n"
-        :  :  : "eax" );
-    return;
-#endif
-    int w;
-    ushort range_beg[MAX_SUPPORTED_SCREEN_WIDTH];
-    ushort range_len[MAX_SUPPORTED_SCREEN_WIDTH];
-    uint already_count;
-    short angl_A, angl_B, angl_C;
-    short dt_angl_A, dt_angl_B, dt_angl_C;
-
-    dt_angl_B = 20 + (LbRandomAnyShort() & 0x1F);
-    dt_angl_A = 20 + (LbRandomAnyShort() & 0x1F);
-    dt_angl_C = 20 + (LbRandomAnyShort() & 0x1F);
-    angl_B = LbRandomAnyShort() & LbFPMath_AngleMask;
-    angl_A = LbRandomAnyShort() & LbFPMath_AngleMask;
-    angl_C = LbRandomAnyShort() & LbFPMath_AngleMask;
-    for (w = 0; w < 320; w++)
-    {
-        int mag;
-
-        range_beg[w] = 0;
-        mag = lbSinTable[(angl_A & LbFPMath_AngleMask) + 512];
-        mag += lbSinTable[angl_B & LbFPMath_AngleMask];
-        mag -= lbSinTable[angl_C & LbFPMath_AngleMask];
-        range_len[w] = abs(mag) >> 14;
-
-        angl_C += dt_angl_C;
-        angl_A += dt_angl_A;
-        angl_B += dt_angl_B;
-    }
-
-    do
-    {
-        int h_beg, h_end, h;
-
-        already_count = 0;
-        for (w = 0; w < 320; w++)
-        {
-            h_beg = range_beg[w] / game_num_fps;
-            if (h_beg >= lbDisplay.GraphicsScreenHeight) {
-                already_count++;
-                continue;
-            }
-            h_end = (range_beg[w] + range_len[w]) / game_num_fps;
-            for (h = h_beg; h < h_end; h++)
-            {
-                TbPixel px;
-                uint scr_pos;
-
-                if (h >= lbDisplay.GraphicsScreenHeight)
-                    break;
-
-                scr_pos = 320 * h + w;
-                px = lbDisplay.WScreen[scr_pos];
-                lbDisplay.WScreen[scr_pos] = pixmap.fade_table[px + 4096];
-            }
-            range_beg[w] += range_len[w];
-            range_len[w] += 1 + (range_len[w] >> 5);
-            if (range_len[w] > MAX_SUPPORTED_SCREEN_HEIGHT * 4)
-                range_len[w] = MAX_SUPPORTED_SCREEN_HEIGHT * 4;
-        }
-        swap_wscreen();
-        game_update();
-    }
-    while (already_count < 320);
-}
-
-int load_outro_text(ubyte *buf)
-{
-    int totlen;
-    char *s;
-    int i;
-
-    totlen = load_file_alltext("outtro.txt", buf);
-    if (totlen == -1) {
-        buf[0] = '\0';
-        return 0;
-    }
-    buf[totlen] = '\0';
-    s = (char *)buf;
-    // The font can handle lower case letters, upper case just looks better
-    for (i = 0; i < totlen; i++) {
-        s[i] = my_char_to_upper(s[i]);
-    }
-
-    s = (char *)buf;
-    while ((*s != ']') && (*s != '\0')) {
-        s++;
-    }
-    s++;
-    outro_text_s = s;
-
-    while ((*s != ']') && (*s != '\0')) {
-        s++;
-    }
-    s++;
-    outro_text_z = s;
-
-    return totlen + 1;
-}
-
-int load_people_text(ubyte *buf)
-{
-    int totlen;
-    int peptxt_len;
-    int groupno;
-    char *name;
-    char *desc;
-    char *s;
-    int i;
-
-    totlen = LbFileLoadAt("data/people.txt", buf);
-    if (totlen == -1) {
-        buf[0] = '\0';
-        return 0;
-    }
-    peptxt_len = totlen;
-
-    s = (char *)buf;
-    for (i = 0; i < peptxt_len; i++)
-    {
-        if (*s == ']')
-            *s = '\0';
-        s++;
-    }
-
-    // List of people
-    groupno = 0;
-    s = (char *)buf;
-    while ( 1 )
-    {
-        if (*s == '[')
-        {
-            s++;
-            name = s;
-            if (strcmp(name, "END") == 0) {
-              s += 4;
-              break;
-            }
-            people_credits_desc[2 * groupno + 0] = name;
-
-            while (*s != '[')
-            {
-                if (*s == '#') {
-                    groupno = strtol(s + 1, &desc, 10);
-                    s = desc;
-                }
-                s++;
-            }
-            s++;
-            desc = s;
-            people_credits_desc[2 * groupno + 1] = desc;
-            continue;
-        }
-        if (*s == '#') {
-            groupno = strtol(s + 1, &desc, 10);
-            s = desc;
-        }
-        s++;
-    }
-
-    // Assignment of people to groups
-    while ( 1 )
-    {
-        if (*s == '[')
-        {
-            ubyte *g;
-
-            s++;
-            if (strcmp(s, "END") == 0) {
-                s += 4;
-                break;
-            }
-            people_credits_groups[2 * groupno + 0] = s;
-
-            while (*s != '[')
-            {
-                if (*s == '#') {
-                    groupno = strtol(s + 1, &desc, 10);
-                    s = desc;
-                }
-                s++;
-            }
-            s++;
-            g = &buf[totlen];
-            people_credits_groups[2 * groupno + 1] = (char *)g; // TODO we should really use a struct here
-
-            // Recognize the list of integers, store them in g
-            while ( 1 )
-            {
-              *g = strtol(s, &desc, 10);
-              if (desc > s) {
-                  totlen++;
-                  s = desc;
-                  g++;
-              }
-              if (*s == '\0')
-                  break;
-              s++;
-            }
-            *g = 100; // end-of-list marker
-            totlen++;
-            continue;
-        }
-        if (*s == '#')
-        {
-            groupno = strtol(s + 1, &desc, 10);
-            s = desc;
-        }
-        s++;
-    }
-    people_groups_count = groupno + 1;
-
-    return totlen;
-}
-
-TbResult load_outro_sprites(void)
-{
-    PathInfo *pinfo;
-    ubyte *p_buf;
-    ubyte *outtxt_ptr;
-    ubyte *peptxt_ptr;
-    int next_pos, next_len;
-    int total_allocs;
-    TbResult tret, ret;
-    short max_detail;
-
-    max_detail = 0;//UNKN_sprites_scale / 2;
-    tret = Lb_OK;
-
-    pinfo = &game_dirs[DirPlace_Data];
-
-    total_allocs = 3 * EXPECTED_FONT_DAT_TAB_SIZE_8 + 2 * EXPECTED_LANG_TXT_SIZE;
-    next_pos = engine_mem_alloc_size - 64000 - total_allocs;
-
-    assert(next_pos >= 0);
-    p_buf = engine_mem_alloc_ptr + next_pos;
-
-    ret = load_sprites_med_font(&p_buf, pinfo->directory, 7, max_detail);
-    if (tret == Lb_OK)
-        tret = ret;
-
-    ret = load_sprites_big_font(&p_buf, pinfo->directory, 6, max_detail + 1);
-    if (tret == Lb_OK)
-        tret = ret;
-
-    ret = load_sprites_med2_font(&p_buf, pinfo->directory, 12, max_detail);
-    if (tret == Lb_OK)
-        tret = ret;
-
-    setup_sprites_med_font();
-    setup_sprites_med2_font();
-    setup_sprites_big_font();
-
-    outtxt_ptr = p_buf;
-    next_len = load_outro_text(outtxt_ptr);
-    p_buf += next_len;
-
-    peptxt_ptr = p_buf;
-    next_len = load_people_text(peptxt_ptr);
-    p_buf += next_len;
-
-    assert((p_buf - ((ubyte *)engine_mem_alloc_ptr + next_pos)) <= total_allocs);
-    if (tret == Lb_FAIL) {
-        LOGERR("Some files were not loaded successfully");
-    }
-    return tret;
 }
 
 void fill_floor_textures(void)
@@ -1210,13 +685,13 @@ void fill_netgame_agent_pos(int plyr, int group, int num_agents)
  */
 void unkn_f_pressed_func(void)
 {
-    ThingIdx thing;
+    struct Thing *p_person;
+    ThingIdx person;
     short i;
 
-    thing = get_thing_same_type_head(TT_PERSON, -1);
-    for (i = 0; thing != 0; i++)
+    person = get_thing_same_type_head(TT_PERSON, -1);
+    for (i = 0; person > 0; person = p_person->LinkSame, i++)
     {
-        struct Thing *p_thing;
         ushort cmd;
         struct Command *p_cmd_prev;
 
@@ -1224,8 +699,8 @@ void unkn_f_pressed_func(void)
             LOGERR("Infinite loop in same type things list");
             break;
         }
-        p_thing = &things[thing];
-        cmd = p_thing->U.UPerson.ComHead;
+        p_person = &things[person];
+        cmd = p_person->U.UPerson.ComHead;
         p_cmd_prev = NULL;
         while (cmd != 0)
         {
@@ -1241,7 +716,6 @@ void unkn_f_pressed_func(void)
             p_cmd_prev = p_cmd;
             cmd = p_cmd->Next;
         }
-        thing = p_thing->LinkSame;
     }
 }
 
@@ -1262,14 +736,6 @@ void load_level_wrap(short level, short missi, ubyte reload)
     // No idea what exactly pressing F during level load does
     if (is_key_pressed(KC_F, KMod_DONTCARE))
         unkn_f_pressed_func();
-}
-
-int sub_73C64(char *a1, ubyte a2)
-{
-    char ret;
-    asm volatile ("call ASM_sub_73C64\n"
-        : "=r" (ret) : "a" (a1), "d" (a2));
-    return ret;
 }
 
 void update_map_thing_and_traffic_refs(void)
@@ -1301,12 +767,6 @@ void change_current_map(ushort mapno)
         render_floor_flags |= RendFlrF_WobblyTerrain;
     else
         render_floor_flags &= ~RendFlrF_WobblyTerrain;
-}
-
-void traffic_unkn_func_01(void)
-{
-    asm volatile ("call ASM_traffic_unkn_func_01\n"
-        :  :  : "eax" );
 }
 
 /** Step overall scale towards given zoom value.
@@ -1354,25 +814,6 @@ void process_view_inputs(int thing)
         zoom = ingame.UserZoom;
 
     process_overall_scale(zoom);
-}
-
-void func_6fd1c(int a1, int a2, int a3, int a4, int a5, int a6, ubyte a7)
-{
-    // Pushed through a register holding them: a "g" operand may be placed
-    // relative to the stack pointer, which each push moves.
-    int stkargs[3];
-
-    stkargs[0] = (int)(intptr_t)a5;
-    stkargs[1] = (int)(intptr_t)a6;
-    stkargs[2] = (int)(intptr_t)a7;
-
-    asm volatile (
-      "push 8(%4)\n"
-      "push 4(%4)\n"
-      "push 0(%4)\n"
-      "call ASM_func_6fd1c\n"
-        : : "a" (a1), "d" (a2), "b" (a3), "c" (a4), "S" (stkargs)
-        : "cc", "memory");
 }
 
 void check_mouse_overvehicle(struct Thing *p_thing, ubyte target_assign)
@@ -1492,199 +933,6 @@ void process_engine_unk3(void)
     // enlisted, it keeps the pace it had within process_things().
     if (gameturn_animation_advance)
         animate_textures();
-}
-
-void process_sound_heap(void)
-{
-    asm volatile ("call ASM_process_sound_heap\n"
-        :  :  : "eax" );
-}
-
-void func_cc0d4(char **str)
-{
-    asm volatile ("call ASM_func_cc0d4\n"
-        : : "a" (str));
-}
-
-void screen_animate_draw_outro_text(void)
-{
-    const char *text1;
-    const char *text2;
-
-    switch (background_type)
-    {
-    case 0:
-    default:
-        text1 = unk_credits_text_s;
-        text2 = outro_text_s;
-        break;
-    case 1:
-        text1 = unk_credits_text_z;
-        text2 = outro_text_z;
-        break;
-    case 2:
-        text1 = unk_credits_text_p;
-        text2 = outro_text_z;
-        break;
-    }
-    func_cc638(text1, text2);
-}
-
-TbKeyCode screen_wait_seconds_or_until_continue_key(int sec)
-{
-    int i;
-    TbKeyCode key;
-
-    clear_key_pressed(KC_SPACE);
-    clear_key_pressed(KC_ESCAPE);
-    clear_key_pressed(KC_RETURN);
-
-    key = KC_UNASSIGNED;
-    for (i = sec*game_num_fps; i != 0; i--)
-    {
-        if (is_key_pressed(KC_SPACE, KMod_DONTCARE)) {
-            key = KC_SPACE;
-            break;
-        }
-        if (is_key_pressed(KC_ESCAPE, KMod_DONTCARE)) {
-            key = KC_ESCAPE;
-            break;
-        }
-        if (is_key_pressed(KC_RETURN, KMod_DONTCARE)) {
-            key = KC_RETURN;
-            break;
-        }
-
-        swap_wscreen();
-        game_update();
-    }
-    clear_key_pressed(key);
-
-    return key;
-}
-
-TbKeyCode screen_wait_seconds_or_until_yesno_key(int sec)
-{
-    int i;
-    TbKeyCode key;
-
-    clear_key_pressed(KC_Y);
-    clear_key_pressed(KC_N);
-
-    key = KC_UNASSIGNED;
-    for (i = sec*game_num_fps; i != 0; i--)
-    {
-        if (is_key_pressed(KC_Y, KMod_DONTCARE)) {
-            key = KC_Y;
-            break;
-        }
-        if (is_key_pressed(KC_N, KMod_DONTCARE)) {
-            key = KC_N;
-            break;
-        }
-
-        swap_wscreen();
-        game_update();
-    }
-    clear_key_pressed(key);
-
-    return key;
-}
-
-void init_outro(void)
-{
-    gamep_scene_effect_type = ScEff_NONE;
-    gamep_scene_effect_intensity = 1000;
-    StopAllSamples();
-    StopCD();
-
-    play_smacker(MPly_Outro);
-
-    screen_dark_curtain_down();
-
-    data_155704 = -1;
-    init_things();
-    //TODO hard-coded map ID
-    change_current_map(51);
-    load_outro_sprites();
-
-    outro_credits_enabled = 0;
-    outro_unkn02 = 0;
-    outro_unkn03 = 0;
-    gameturn = 0;
-    render_anim_turn = gameturn;
-
-    screen_animate_draw_outro_text();
-    // Sleep for up to 10 seconds
-    screen_wait_seconds_or_until_continue_key(10);
-
-    LbPaletteFade(0, 200, 1);
-
-    show_black_screen();
-    StopAllSamples();
-    reset_heaps();
-    setup_heaps(SHSC_CreditsSnd, language_3str);
-    play_sample_using_heap(0, 1, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_4EVER, 3);
-
-    data_1dd91c = 0;
-    unkn_flags_01 = 1;
-    overall_scale = 40;
-    set_brightness_fadedout();
-
-    while (1)
-    {
-        if (is_key_pressed(KC_SPACE, KMod_DONTCARE))
-            break;
-        if (is_key_pressed(KC_ESCAPE, KMod_DONTCARE))
-            break;
-        if (is_key_pressed(KC_RETURN, KMod_DONTCARE))
-            break;
-
-        if (gameturn < 128)
-        {
-            // 64 steps of brightness increase - fade in
-            if (gameturn & 1)
-                change_brightness(1);
-            if (gameturn == 127)
-                outro_credits_enabled = 1;
-        } else {
-            // Randomly play seagull sample if applause is not currently playing
-            if (((LbRandomAnyShort() & 0xF) == 0) && (data_155704 == -1 || !IsSamplePlaying(0, data_155704, NULL)) )
-            {
-                play_sample_using_heap(0, 7 + (LbRandomAnyShort() % 5), FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_NO, 3u);
-            }
-        }
-
-        gameturn++;
-        render_anim_turn = gameturn;
-        traffic_unkn_func_01();
-        camera_apply_velocity();
-        prepare_drawlist();
-        process_sound_heap();
-        engine_draw_whole_screen_flyby();
-        if (outro_credits_enabled)
-        {
-            outro_unkn02++;
-            func_cc0d4((char **)&people_credits_groups[2 * outro_unkn03]);
-            if (outro_unkn02 > data_1ddb68 + 50)
-            {
-                outro_unkn02 = 0;
-                outro_unkn03++;
-                if (outro_unkn03 == people_groups_count)
-                    outro_unkn03 = 0;
-            }
-          }
-          swap_wscreen();
-          game_update();
-          LbScreenClear(0);
-    }
-    clear_key_pressed(KC_SPACE);
-    clear_key_pressed(KC_ESCAPE);
-    clear_key_pressed(KC_RETURN);
-
-    StopAllSamples();
-    reset_heaps();
-    setup_heaps(SHSC_GameSndBestQ, language_3str);
 }
 
 /**
@@ -1993,15 +1241,31 @@ TbBool setup_host(void)
 
     setup_host_sub6();
     play_intro();
-    embanim_reinit(AniSl_BILLBOARD);
+    embanim_init();
 
     return ret;
 }
 
 void init_engine(void)
 {
-    asm volatile ("call ASM_init_engine\n"
-        :  :  : "eax" );
+    p_current_sort_sprite = game_sort_sprites;
+    p_current_draw_item = game_draw_list + 1;
+
+    calc_bul_offsets();
+
+    engn_xc = TILE_TO_MAPCOORD(60, 128);
+    engn_zc = TILE_TO_MAPCOORD(55, 128);
+    engn_yc = 0;
+    ingame.TrackX = engn_xc;
+    ingame.TrackZ = engn_zc;
+#if 0 // delete pending - no need to set those earlier
+    drwfloor_start_cor_x = (engn_xc & 0xFF00) - (render_area_a << 7);
+    drwfloor_start_cor_z = (engn_zc & 0xFF00) - (render_area_b << 7);
+#endif
+    ingame.NextRocket = 0;
+    setup_vecs(lbDisplay.WScreen, vec_tmap[0], lbDisplay.PhysicalScreenWidth,
+      lbDisplay.PhysicalScreenWidth, lbDisplay.PhysicalScreenHeight);
+    ingame.Flags |= GamF_HUDPanel | TngF_ProgressAction | GamF_RenderScene;
 }
 
 void net_player_colors_reassign(void)
@@ -2031,7 +1295,7 @@ void net_player_colors_reassign(void)
         if (((1 << plyr) & ingame.InNetGame_UNSURE) == 0)
             continue;
 
-        v12 = byte_1C5C28[plyr];
+        v12 = net_player_teams[plyr];
         if (v12 == 0)
         {
             c = incolors[incol_idx];
@@ -2055,10 +1319,6 @@ void net_player_colors_reassign(void)
 
 void unkn_truce_groups(void)
 {
-#if 0
-    asm volatile ("call ASM_unkn_truce_groups\n"
-        :  :  : "eax" );
-#endif
     unkn_truce_groups_sub1();
     net_player_colors_reassign();
 }
@@ -2101,20 +1361,60 @@ void find_the_tall_buildings(void)
     return;
 }
 
-void func_749fc(void)
+//TODO change ret type to ThingIdx, when no longer used in ASM
+int create_train_carriage(short cor_dx, short cor_dy, short cor_dz, short otype)
 {
-    asm volatile ("call ASM_func_749fc\n"
-        :  :  : "eax" );
-    return;
+    int ret;
+    asm volatile ("call ASM_create_train_carriage\n"
+        : "=r" (ret) : "a" (cor_dx), "d" (cor_dy), "b" (cor_dz), "c" (otype));
+    return ret;
 }
 
-void clear_word_1774E8(void)
+struct Thing *find_unused_train_track(void)
 {
-    short i;
+    struct Thing *ret;
+    asm volatile ("call ASM_find_unused_train_track\n"
+        : "=r" (ret) : );
+    return ret;
+}
+void create_train_for_each_track(void)
+{
+#if 0
+    asm volatile ("call ASM_create_train_for_each_track\n"
+        :  :  : "eax" );
+    return;
+#endif
+    ushort k;
 
-    for (i = 0; i < 150; i++)
+    k = 0;
+    while (find_unused_train_track() && k < 10)
     {
-        word_1774E8[2 * i + 0] = 0;
+        ThingIdx veh[4];
+        struct Thing *p_thing;
+
+        veh[0] = create_train_carriage(0, 0, 0 * TRAIN_CARRY_LENGTH, 4);
+        veh[1] = create_train_carriage(0, 0, 1 * TRAIN_CARRY_LENGTH, 5);
+        veh[2] = create_train_carriage(0, 0, 2 * TRAIN_CARRY_LENGTH, 5);
+        veh[3] = create_train_carriage(0, 0, 3 * TRAIN_CARRY_LENGTH, 5);
+
+        p_thing = &things[veh[0]];
+        p_thing->Owner = 0;
+        p_thing->U.UVehicle.GotoX = veh[1];
+
+        p_thing = &things[veh[1]];
+        p_thing->Owner = veh[0];
+        p_thing->U.UVehicle.GotoX = veh[2];
+
+        p_thing = &things[veh[2]];
+        p_thing->Owner = veh[1];
+        p_thing->U.UVehicle.GotoX = veh[3];
+
+        p_thing = &things[veh[3]];
+        p_thing->U.UVehicle.GotoX = 0;
+        p_thing->Owner = veh[2];
+
+        ingame.fld_unkC59++;
+        k++;
     }
 }
 
@@ -2302,11 +1602,6 @@ void start_ingame_ambient_sound(void)
 
 void init_level(void)
 {
-#if 0
-    asm volatile ("call ASM_init_level\n"
-        :  :  : "eax" );
-    return;
-#endif
     short plyr_no;
 
     people_intel(1);
@@ -2351,7 +1646,7 @@ void init_level(void)
     ingame.SoundThing = 0;
     ingame.fld_unkCB5 = 0;
     clear_open_mission_status();
-    init_free_explode_faces();
+    init_object_explode_faces();
     StopAllSamples();
     ingame.TrackThing = 0;
     func_74934();
@@ -2362,8 +1657,8 @@ void init_level(void)
     word_1AABD0 = next_floor_texture;
     init_crater_textures();
     bang_init();
-    FIRE_init_or_samples_init();
-    func_749fc();
+    FIRE_init();
+    create_train_for_each_track();
     preprogress_trains_turns(50);
     tnext_floor_texture = next_floor_texture + 1;
     init_col_vects_linked_list();
@@ -2376,7 +1671,6 @@ void init_level(void)
     gamep_unknval_16 = 0;
     ingame.fld_unkCB1 = 1;
     ingame.fld_unkCB2 = 1;
-    clear_word_1774E8();
     missions_clear_bank_tests();
     thing_groups_clear_all_actions();
     init_my_paths();
@@ -2385,11 +1679,7 @@ void init_level(void)
 
     VNAV_preprocess_bezier_turns(1);
     VNAV_init_new_traffic_system();
-#if 0
-    if (last_map_for_lights_func_11 != current_map) // maps are often reloaded, so we cannot skip lights update
-#endif
     map_lights_update();
-    last_map_for_lights_func_11 = current_map;
     init_scanner();
     find_the_tall_buildings();
     PlayCDTrack(ingame.CDTrack);
@@ -2442,10 +1732,71 @@ void init_level_3d(ubyte flag)
     }
 }
 
-void unkn1_handle_agent_groups(void)
+void place_multiplayer_agent_groups(void)
 {
-    asm volatile ("call ASM_unkn1_handle_agent_groups\n"
+#if 0
+    asm volatile ("call ASM_place_multiplayer_agent_groups\n"
         :  :  : "eax" );
+    return;
+#endif
+    PlayerIdx plyr;
+
+    for (plyr = 0; plyr < 8; plyr++)
+    {
+        ushort grp;
+        grp = level_def.PlayableGroups[plyr];
+        fill_netgame_agent_pos(plyr, grp, 4);
+    }
+
+    for (plyr = 0; plyr < 8; plyr++)
+    {
+        ushort grp;
+
+        if ((ingame.InNetGame_UNSURE & (1 << plyr)) == 0)
+            continue;
+
+        grp = level_def.PlayableGroups[plyr];
+        playable_agents = 4;
+        make_group_into_players(grp, plyr, 4, group_factions[plyr]);
+    }
+
+    for (plyr = 0; plyr < 8; plyr++)
+    {
+        struct Thing *p_thing;
+        ThingIdx thing, nxthing;
+        int remain;
+        ushort grp;
+
+        if ((ingame.InNetGame_UNSURE & (1 << plyr)) == 0)
+            continue;
+
+        grp = level_def.PlayableGroups[plyr];
+        remain = things_used;
+        for (thing = things_used_head; thing > 0; thing = nxthing)
+        {
+            if (--remain == -1) {
+                break;
+            }
+            p_thing = &things[thing];
+            nxthing = p_thing->LinkChild;
+
+            if ((p_thing->U.UPerson.Group == grp) &&
+              (p_thing->Type == TT_PERSON) &&
+              ((p_thing->Flag & TngF_PlayerAgent) == 0))
+            {
+                remove_thing(p_thing->ThingOffset);
+                delete_node(p_thing);
+            }
+        }
+    }
+
+    if ((net_game_play_flags & 0x10) != 0)
+    {
+        int i;
+        for (i = 0; i < 45; i++) {
+            process_things_unkn_sub2(login_control[0].TechLevel, 0);
+        }
+    }
 }
 
 void init_game_controls(void)
@@ -2460,10 +1811,100 @@ void init_game_controls(void)
     init_user_input_local_controls();
 }
 
+struct Thing *unkn_create_random_person(int cor_x, int cor_y, int cor_z,
+  int a4, int a5, int a6)
+{
+    struct Thing *p_person;
+    ushort rnd;
+    ushort subtype;
+    WeaponType wtype;
+
+    subtype = things_used % 12;
+    if (subtype == 0)
+        subtype = 1;
+    p_person = new_sim_person(cor_x, cor_y, cor_z, subtype);
+
+    rnd = things_used;
+    p_person->U.UPerson.StartTimer2 = 10;
+    p_person->U.UPerson.Angle = rnd & 7;
+    p_person->U.UPerson.Timer2 = 10;
+    p_person->State = PerSt_WANDER;
+
+    wtype = p_person->U.UPerson.CurrentWeapon;
+    weapons_add_one_for_npc(&p_person->U.UPerson.WeaponsCarried, wtype);
+    reset_person_frame(p_person);
+
+    return p_person;
+}
+
 void simulated_level(void)
 {
+#if 0
     asm volatile ("call ASM_simulated_level\n"
         :  :  : "eax" );
+    return;
+#endif
+    int i;
+    ushort tl_z, tl_x;
+    MapCoord cor_x, cor_y, cor_z;
+
+    for (i = 0; i < PEOPLE_GROUPS_LIMIT; i++)
+    {
+        war_flags[i].KillOnSight = 0;
+        war_flags[i].Guardians[0] = 6;
+        war_flags[i].Guardians[1] = 0;
+    }
+
+    for (tl_x = 10; tl_x < 122; tl_x += 8)
+    {
+        cor_x = TILE_TO_MAPCOORD(tl_x, 0);
+        for (tl_z = 10; tl_z < 122; tl_z += 8)
+        {
+            cor_z = TILE_TO_MAPCOORD(tl_z, 0);
+            if (!is_this_a_nice_place_for_a_picnic(
+              MAPCOORD_TO_PRCCOORD(cor_x,0),
+              MAPCOORD_TO_PRCCOORD(cor_z,0)))
+                continue;
+            unkn_create_random_person(cor_x, 0, cor_z, 0, 50, 64);
+        }
+    }
+
+    for (i = 0; i < 100; i++)
+    {
+        struct SimpleThing *p_item;
+        ushort wtype;
+
+        tl_x = 10 + (LbRandomAnyShort() % 100);
+        tl_z = 10 + (LbRandomAnyShort() % 100);
+        cor_x = TILE_TO_MAPCOORD(tl_x, 127);
+        cor_z = TILE_TO_MAPCOORD(tl_z, 127);
+        cor_y = alt_at_point(cor_x, cor_z) >> 8;
+
+        if (!is_this_a_nice_place_for_a_picnic(
+          MAPCOORD_TO_PRCCOORD(cor_x,0),
+          MAPCOORD_TO_PRCCOORD(cor_z,0)))
+            continue;
+
+        wtype = (i % 26) + 1;
+        if (((1 << (i % 26)) & ~0xC0042000) == 0)
+            continue;
+
+        p_item = create_item(cor_x, cor_y, cor_z, 1004u, wtype);
+        if (p_item != NULL)
+        {
+            if ((wtype == WEP_EXPLMINE) || (wtype == WEP_ELEMINE))
+            {
+                p_item->Owner2 = 0;
+                p_item->Timer1 = 999;
+                p_item->StartTimer1 = 999;
+                if (wtype <= WEP_ELEMINE)
+                    p_item->SubType = 7;
+                else
+                    p_item->SubType = 3;
+                p_item->Radius = 50;
+            }
+        }
+    }
 }
 
 void init_local_player_group(void)
@@ -2663,7 +2104,7 @@ void init_player(void)
     init_level();
     if (in_network_game)
     {
-        unkn1_handle_agent_groups();
+        place_multiplayer_agent_groups();
         unkn_truce_groups();
     }
     else
@@ -2773,9 +2214,15 @@ void prep_single_mission(void)
     if (PacketRecord_IsPlayback())
     {
         PacketRecord_OpenRead();
+    }
+
+    // TODO this code repeats for starting game from menu, close into one function
+    if (PacketRecord_IsPlayback())
+    {
         packet_read_whole_player_init();
     }
     init_game(0);
+    preprogress_game_turns();
     if (!in_network_game)
     {
         if (PacketRecord_IsRecord()) {
@@ -2783,11 +2230,13 @@ void prep_single_mission(void)
             packet_write_whole_player_init();
         }
     }
-    preprogress_game_turns();
     prep_multicolor_sprites();
     LbScreenClear(0);
     generate_shadows_for_multicolor_sprites();
     adjust_mission_engine_to_video_mode();
+
+    embanim_reinit(AniSl_BILLBOARD);
+    embanim_do_next_frame(AniSl_BILLBOARD);
 }
 
 void restart_back_into_mission(ushort missi)
@@ -2852,12 +2301,6 @@ void post_process_blips(void)
 
 short test_missions(ubyte flag)
 {
-#if 0
-    short ret;
-    asm volatile ("call ASM_test_missions\n"
-        : "=r" (ret) : "a" (flag));
-    return ret;
-#endif
     ushort mslot;
     short missi;
     short res;
@@ -3026,9 +2469,9 @@ void game_startup_fail_screen(void)
     LbPaletteDraw(cent_x - embeded_square_dim/2, cent_y - embeded_square_dim/2, embeded_square_dim/16, embeded_square_dim/16, 0);
     LbDrawBox(cent_x - embeded_square_dim/6, cent_y - circle_diam*2/64, embeded_square_dim * 2 / 6, circle_diam*5/64, 0);
 
-    draw_text(cent_x - 40, cent_y - circle_diam*1/64, "U.T.O.P.I.A.", col_white);
-    draw_text(cent_x - 40, cent_y - circle_diam*0/64, "Game startup failed!", col_white);
-    draw_text(cent_x - 40, cent_y + circle_diam*1/64, "Check \"error.log\".", col_white);
+    draw_simple_text(cent_x - 40, cent_y - circle_diam*1/64, "U.T.O.P.I.A.", col_white);
+    draw_simple_text(cent_x - 40, cent_y - circle_diam*0/64, "Game startup failed!", col_white);
+    draw_simple_text(cent_x - 40, cent_y + circle_diam*1/64, "Check \"error.log\".", col_white);
 
     if (!was_locked)
         LbScreenUnlock();
@@ -3062,10 +2505,10 @@ TbBool game_setup(void)
     read_weapons_conf_file();
     read_cybmods_conf_file();
     bang_init();
-    init_free_explode_faces();
+    init_object_explode_faces();
     init_search_spiral();
     bang_set_detail(0);
-    FIRE_init_or_samples_init();
+    FIRE_init();
     ingame.draw_unknprop_01 = 0;
     debug_trace_setup(-5);
     if (!game_setup_stuff()) {
@@ -3087,7 +2530,7 @@ TbBool game_setup(void)
     setup_sprites_small_font();
     load_peep_type_stats();
     load_campaigns();
-    player_mission_agents_reset(local_player_no);
+    player_mission_agents_toggle_reset(local_player_no);
     debug_trace_setup(-1);
     if ( is_single_game || cmdln_param_bcg )
     {
@@ -3128,10 +2571,199 @@ TbBool game_setup(void)
     return ret;
 }
 
-void mapwho_unkn01(int a1, int a2)
+/** Triggers the orbital station self-destruct explosion at given map position.
+ *
+ * Sends a few decorative sparks near the position, clears the mapwho things
+ * within a 33x33 tile area centered on it (calling explode faces effects on
+ * the way), then removes every remaining Thing in the game and every
+ * SimpleThing still linked to the map.
+ */
+void mapwho_unkn01(int cent_tile_x, int cent_tile_z)
 {
+#if 0
     asm volatile ("call ASM_mapwho_unkn01\n"
-        : : "a" (a1), "d" (a2));
+        : : "a" (cent_tile_x), "d" (cent_tile_z));
+#endif
+    int i;
+    int dx, dz;
+    int tl_x, tl_z;
+    ThingIdx thing, nxthing;
+
+    dont_bother_with_explode_faces = 0;
+    SCANNER_clear();
+
+    expl_unkn_cor_x = TILE_TO_MAPCOORD(cent_tile_x, 0);
+    expl_unkn_cor_z = TILE_TO_MAPCOORD(cent_tile_z, 0);
+
+    for (i = 0; i < 5; i++)
+    {
+        int spk_tl_x, spk_tl_z;
+
+        spk_tl_z = cent_tile_z + (LbRandomAnyShort() & 0xF) - 7;
+        spk_tl_x = cent_tile_x + (LbRandomAnyShort() & 0xF) - 7;
+        bang_new4(TILE_TO_MAPCOORD(spk_tl_x, 0) << 8, 0, TILE_TO_MAPCOORD(spk_tl_z, 0) << 8, 95);
+    }
+
+    // Process the outer ring of the 33x33 area.
+    // Push explode faces effect onto every Thing.
+    for (dx = -16; dx <= 16; dx++)
+    {
+        for (dz = -16; dz <= 16; dz++)
+        {
+            struct MyMapElement *p_mapel;
+
+            if ((dx >= -8) && (dx <= 8) && (dz >= -8) && (dz <= 8))
+                continue;
+
+            tl_x = cent_tile_x + dx;
+            tl_z = cent_tile_z + dz;
+            if ((tl_x < 0) || (tl_x >= MAP_TILE_WIDTH))
+                continue;
+            if ((tl_z < 0) || (tl_z >= MAP_TILE_HEIGHT))
+                continue;
+
+            p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_z + tl_x];
+
+            for (thing = p_mapel->Child; thing != 0; thing = nxthing)
+            {
+                if (thing > 0)
+                {
+                    struct Thing *p_thing;
+                    p_thing = &things[thing];
+                    nxthing = p_thing->Next;
+
+                    thing_explode_faces(p_thing);
+                }
+                else
+                {
+                    struct SimpleThing *p_sthing;
+                    p_sthing = &sthings[thing];
+                    nxthing = p_sthing->Next;
+                }
+            }
+        }
+    }
+
+    // Process the inner 17x17 area. Explode faces effect on every tile,
+    // plus explode faces effect on every Thing.
+    for (dx = -8; dx <= 8; dx++)
+    {
+        for (dz = -8; dz <= 8; dz++)
+        {
+            struct MyMapElement *p_mapel;
+
+            tl_x = cent_tile_x + dx;
+            tl_z = cent_tile_z + dz;
+            if ((tl_x < 0) || (tl_x >= MAP_TILE_WIDTH))
+                continue;
+            if ((tl_z < 0) || (tl_z >= MAP_TILE_HEIGHT))
+                continue;
+
+            floor_explode_faces(tl_x, tl_z);
+
+            p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_z + tl_x];
+
+            for (thing = p_mapel->Child; thing != 0; thing = nxthing)
+            {
+                if (thing > 0)
+                {
+                    struct Thing *p_thing;
+                    p_thing = &things[thing];
+                    nxthing = p_thing->Next;
+
+                    thing_explode_faces(p_thing);
+                }
+                else
+                {
+                    struct SimpleThing *p_sthing;
+                    p_sthing = &sthings[thing];
+                    nxthing = p_sthing->Next;
+                }
+            }
+        }
+    }
+
+    // Remove every Thing currently in the game.
+    for (thing = things_used_head; thing != 0; thing = nxthing)
+    {
+        struct Thing *p_thing;
+
+        p_thing = &things[thing];
+        nxthing = p_thing->LinkChild;
+
+        remove_thing(p_thing->ThingOffset);
+        if (on_mapwho(p_thing))
+              delete_node(p_thing);
+
+        p_thing->Flag2 = 0;
+        //TODO shouldn't dead state be only valid for people, not all things?
+        p_thing->State = PerSt_DEAD;
+        p_thing->Flag |= TngF_Destroyed;
+    }
+
+    // Remove every SimpleThing still linked to the mapwho chains.
+    for (tl_z = 0; tl_z < MAP_TILE_WIDTH; tl_z++)
+    {
+        for (tl_x = 0; tl_x < MAP_TILE_WIDTH; tl_x++)
+        {
+            struct MyMapElement *p_mapel;
+            ThingIdx thing;
+
+            p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_z + tl_x];
+
+            thing = p_mapel->Child;
+            while (thing != 0)
+            {
+                if (thing > 0)
+                {
+                    struct Thing *p_thing;
+                    p_thing = &things[thing];
+                    thing = p_thing->Next;
+                }
+                else
+                {
+                    struct SimpleThing *p_sthing;
+                    p_sthing = &sthings[thing];
+                    if (p_sthing->Type != SmTT_BANG) {
+                        remove_sthing(p_sthing->ThingOffset);
+                        delete_snode(p_sthing);
+                    }
+                    thing = p_sthing->Next;
+                }
+            }
+        }
+    }
+
+    // Reset per-tile collision data,
+    for (tl_z = 0; tl_z < MAP_TILE_WIDTH; tl_z++)
+    {
+        for (tl_x = 0; tl_x < MAP_TILE_WIDTH; tl_x++)
+        {
+            struct MyMapElement *p_mapel;
+            ThingIdx thing;
+
+            p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_z + tl_x];
+            p_mapel->Flags |= 0x80;
+            p_mapel->ColHead = 0;
+            p_mapel->ColumnHead = 0;
+
+            thing = p_mapel->Child;
+            if (thing > 0)
+            {
+                struct Thing *p_thing;
+                p_thing = &things[thing];
+                if (p_thing->Type != SmTT_BANG)
+                    LOGWARN("Still thing on mapwho type %d", (int)p_thing->Type);
+            }
+            else if (thing < 0)
+            {
+                struct SimpleThing *p_sthing;
+                p_sthing = &sthings[thing];
+                if (p_sthing->Type != SmTT_BANG)
+                    LOGWARN("Still simple on mapwho type %d", (int)p_sthing->Type);
+            }
+        }
+    }
 }
 
 void show_unkn3A_screen(int a1)
@@ -3163,10 +2795,10 @@ void recalc_mouse_pos(void)
     short mag;
     short i;
 
-    cor_dy = (dword_176D18 >> 8);
-    fctr_xz = (dword_176D1C >> 8);
-    cor_dx = (fctr_xz * dword_176D10) >> 16;
-    cor_dz = (fctr_xz * dword_176D14) >> 16;
+    cor_dy = (transf_vec_tlt_y >> 8);
+    fctr_xz = (transf_vec_tlt_xz >> 8);
+    cor_dx = (fctr_xz * transf_vec_yaw_x) >> 16;
+    cor_dz = (fctr_xz * transf_vec_yaw_z) >> 16;
 
     chk_x = 200 * cor_dx + 16 * mouse_map_x;
     chk_y = 200 * cor_dy;
@@ -3253,31 +2885,24 @@ TbResult clear_vecs_screen(TbPixel colour)
 
 void gproc3_unknsub2(void)
 {
-#if 0
-    asm volatile ("call ASM_gproc3_unknsub2\n"
-        :  :  : "eax" );
-    return;
-#endif
     struct CameraState cam_bkp;
     short ms_x, ms_y, ms_limit;
     TbPixel *outbuf;
     int i;
 
     u32 bkp_ingame_flags;
-    ubyte bkp_unkn_flags_01;
 
     ingame.Flags &= ~GamF_BillboardMovies;
     if (is_key_pressed(KC_Q, KMod_DONTCARE))
     {
-        dword_155010 = 0x4000;
-        dword_155014 = 0x4000;
-        dword_1AAB74 = 0;
-        dword_1AAB78 = 0;
-        dword_155018 = 50;
+        flyby_cam_x = 0x4000;
+        flyby_cam_z = 0x4000;
+        flyby_cam_yaw = 0;
+        flyby_cam_tilt = 0;
+        flyby_cam_y = 50;
     }
 
     bkp_ingame_flags = ingame.Flags;
-    bkp_unkn_flags_01 = unkn_flags_01;
 
     camera_save_backup_state(&cam_bkp);
 
@@ -3285,7 +2910,6 @@ void gproc3_unknsub2(void)
     render_area_b = 24;
     overall_scale = 18;
 
-    unkn_flags_01 = 1;
     ingame.Flags = 0;
 
     ms_x = lbDisplay.MMouseX;
@@ -3293,48 +2917,48 @@ void gproc3_unknsub2(void)
 
     ms_limit = lbDisplay.MouseWindowX + lbDisplay.MouseWindowWidth * 1 / 3;
     if (ms_x < ms_limit)
-        dword_1AAB74 -= 16;
+        flyby_cam_yaw -= 16;
     ms_limit = lbDisplay.MouseWindowX + lbDisplay.MouseWindowWidth * 2 / 3;
     if (ms_x > ms_limit)
-        dword_1AAB74 += 16;
-    dword_1AAB74 &= 0x7FF;
+        flyby_cam_yaw += 16;
+    flyby_cam_yaw &= 0x7FF;
 
     if (!lbDisplay.MRightButton)
     {
-        dword_155010 += lbSinTable[dword_1AAB74] >> 9;
-        dword_155014 += lbSinTable[dword_1AAB74 + LbFPMath_PI/2] >> 9;
+        flyby_cam_x += lbSinTable[flyby_cam_yaw] >> 9;
+        flyby_cam_z += lbSinTable[flyby_cam_yaw + LbFPMath_PI/2] >> 9;
     }
 
     ms_limit = lbDisplay.MouseWindowY + lbDisplay.MouseWindowHeight * 1 / 3;
     if (ms_y < ms_limit)
-        dword_1AAB78 -= (ms_limit - ms_y) >> 5;
+        flyby_cam_tilt -= (ms_limit - ms_y) >> 5;
     ms_limit = lbDisplay.MouseWindowY + lbDisplay.MouseWindowHeight * 2 / 3;
     if (ms_y > ms_limit)
-        dword_1AAB78 -= (ms_limit - ms_y) >> 5;
-    if (dword_1AAB78 > 300)
-        dword_1AAB78 = 300;
-    if (dword_1AAB78 < -300)
-        dword_1AAB78 = -300;
+        flyby_cam_tilt -= (ms_limit - ms_y) >> 5;
+    if (flyby_cam_tilt > 300)
+        flyby_cam_tilt = 300;
+    if (flyby_cam_tilt < -300)
+        flyby_cam_tilt = -300;
 
-    i = (alt_at_point(dword_155010, dword_155014) >> 8) - 50;
-    if (i > dword_155018)
-        dword_155018 = i;
+    i = (alt_at_point(flyby_cam_x, flyby_cam_z) >> 8) - 50;
+    if (i > flyby_cam_y)
+        flyby_cam_y = i;
 
-    if (dword_155010 < 0)
-        dword_155010 = 0x8000;
-    if (dword_155010 > 0x8000)
-        dword_155010 = 0;
+    if (flyby_cam_x < 0)
+        flyby_cam_x = 0x8000;
+    if (flyby_cam_x > 0x8000)
+        flyby_cam_x = 0;
 
-    if (dword_155014 < 0)
-        dword_155014 = 0x8000;
-    if (dword_155014 > 0x8000)
-        dword_155014 = 0;
+    if (flyby_cam_z < 0)
+        flyby_cam_z = 0x8000;
+    if (flyby_cam_z > 0x8000)
+        flyby_cam_z = 0;
 
-    engn_cam_tilt = dword_1AAB78;
-    engn_xc = dword_155010;
-    engn_yc = dword_155018;
-    engn_zc = dword_155014;
-    engn_cam_yaw = 32 * dword_1AAB74;
+    engn_cam_tilt = flyby_cam_tilt;
+    engn_xc = flyby_cam_x;
+    engn_yc = flyby_cam_y;
+    engn_zc = flyby_cam_z;
+    engn_cam_yaw = 32 * flyby_cam_yaw;
 
 #if 0
     outbuf = vec_tmap[5];
@@ -3358,25 +2982,8 @@ void gproc3_unknsub2(void)
     camera_load_backup_state(&cam_bkp);
 
     ingame.Flags = bkp_ingame_flags;
-    unkn_flags_01 = bkp_unkn_flags_01;
 
     prepare_drawlist();
-}
-
-ubyte accept_mission(ubyte click)
-{
-    ubyte ret;
-    asm volatile ("call ASM_accept_mission\n"
-        : "=r" (ret) : "a" (click));
-    return ret;
-}
-
-ubyte do_unkn1_CANCEL(ubyte click)
-{
-    ubyte ret;
-    asm volatile ("call ASM_do_unkn1_CANCEL\n"
-        : "=r" (ret) : "a" (click));
-    return ret;
 }
 
 ubyte load_game_slot(ubyte click)
@@ -3385,7 +2992,7 @@ ubyte load_game_slot(ubyte click)
     int ldslot;
     int ret;
 
-    if (login_control__State != LognCt_Unkn6) {
+    if (login_control[0].State != LognCt_Unkn6) {
         return 0;
     }
     if (save_slot == -1) {
@@ -3413,7 +3020,7 @@ ubyte load_game_slot(ubyte click)
 
     // Reading the save might have caused campaign switch
     load_objectives_text();
-    init_weapon_text();
+    load_wep_mod_desc_text();
 
     mark_system_menu_screen_boxes_redraw();
     mark_sys_scr_shared_header_box_redraw();
@@ -3438,83 +3045,94 @@ ubyte load_game_slot(ubyte click)
 
 ubyte save_game_slot(ubyte click)
 {
+#if 0
     ubyte ret;
     asm volatile ("call ASM_save_game_slot\n"
         : "=r" (ret) : "a" (click));
     return ret;
+#endif
+    char *slot_str;
+    int ret;
+
+    if (login_control[0].State != LognCt_Unkn6) {
+        return 0;
+    }
+    if (save_slot == -1) {
+        alert_box_text_fmt("%s", gui_strings[564]);
+        return 1;
+    }
+    slot_str = save_slot_names[save_slot - save_slot_base - 1];
+    ret = save_game_write(save_slot, slot_str);
+    if (ret) {
+        alert_box_text_fmt("%s", gui_strings[566]);
+    } else {
+        alert_box_text_fmt("%s", gui_strings[571]);
+    }
+    return 1;
 }
 
-void init_variables(void)
+void reinit_unkn6_always_reset_variables(void)
 {
-    selected_city_id = -1;
-    reset_equip_screen_player_state();
-    reset_cryo_screen_player_state();
-    reset_world_screen_player_state();
-    reset_brief_screen_player_state();
-    reset_research_screen_player_state();
-    clear_all_scanner_signals();
-    reset_app_bar_player_state();
-    //word_1C6F48 = 0; -- set but never used - remove pending
-    global_date.Day = 2;
-    global_date.Month = 6;
-    global_date.Year = 74;
-    //word_15518A = -1; -- set but never used - remove pending
-    ingame.MissionStatus = ObvStatu_COMPLETED;
-    login_control__Money = starting_cash_amounts[4];
-    if (login_control__State == LognCt_Unkn6)
+    login_control[0].TechLevel = 4;
+    login_control[0].Money = starting_cash_amounts[login_control[0].TechLevel];
+    if (login_control[0].State == LognCt_Unkn6)
     {
         ingame.Credits = 50000;
         ingame.CashAtStart = 50000;
     }
     else
     {
-        ingame.Credits = login_control__Money;
-        ingame.CashAtStart = login_control__Money;
+        ingame.Credits = login_control[0].Money;
+        ingame.CashAtStart = login_control[0].Money;
     }
     ingame.Expenditure = 0;
-    login_control__City = 19;
-    login_control__State = LognCt_Unkn6;
-    byte_181189 = 0;
+    login_control[0].State = LognCt_Unkn6;
     net_game_play_flags = NGPF_Unkn20 | NGPF_Unkn10 | NGPF_Unkn08 | NGPF_Unkn04;
-    login_control__TechLevel = 4;
+}
+
+void reinit_unkn6_adjustable_variables(void)
+{
+    login_control[0].City = -1;
+
+    reinit_unkn6_always_reset_variables();
+}
+
+void init_unkn6_adjustable_variables(void)
+{
+    ingame.MissionStatus = ObvStatu_COMPLETED;
+    login_control[0].City = 19; // Tokyo
+    login_control[0].Team = 0;
+
+    reinit_unkn6_always_reset_variables();
 }
 
 void init_agents(void)
 {
+#if 0
     asm volatile ("call ASM_init_agents\n"
         :  :  : "eax" );
-}
+#endif
+    PlayerIdx plyr;
+    ushort cryo_no;
 
-/** Initializes the research data for a new game.
- */
-void srm_reset_research(void)
-{
-    struct Campaign *p_campgn;
-    int i;
+    cryo_agents.NumAgents = 8;
+    cryo_agents_assign_random_names_and_sex();
+    cryo_agents_clear_wep_mod();
 
-    p_campgn = &campaigns[background_type];
-
-    for (i = 0; i < 32; i++)
+    // TODO starting equipment could be a part of campaign file
+    for (cryo_no = 0; cryo_no < cryo_agents.NumAgents; cryo_no++)
     {
-        research.WeaponDaysDone[i] = 0;
-        research.ModDaysDone[i] = 0;
-        research.WeaponProgress[i][0] = 0;
-        research.ModProgress[i][0] = 0;
+        player_cryo_add_weapon_one(cryo_no, WEP_UZI);
     }
-    research.WeaponsCompleted = p_campgn->StandardWeapons;
-    research.WeaponsAllowed = p_campgn->ResearchWeapons;
-    research.ModsCompleted = p_campgn->StandardMods;
-    research.ModsAllowed = p_campgn->ResearchMods;
-    research.CurrentWeapon = -1;
-    research.CurrentMod = -1;
-    research.Scientists = 0;
-    research.NumBases = 0;
-}
 
-void my_preprocess_text(char *text)
-{
-    asm volatile ("call ASM_my_preprocess_text\n"
-        :  : "a" (text));
+    // Initialize all players from the same starting cryo
+    for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++)
+    {
+        PlayerInfo *p_player;
+
+        p_player = &players[plyr];
+        player_update_agents_from_cryo(p_player);
+    }
 }
 
 void mission_over_give_extra_reward(ushort missi)
@@ -3628,11 +3246,16 @@ ulong mission_over_calculate_cash_gain_from_persuaded_crowd(ushort tgroup)
     ulong credits;
     struct Thing *p_person;
     ThingIdx person;
+    short i;
 
     credits = 0;
     person = get_thing_same_type_head(TT_PERSON, -1);
-    for (; person > 0; person = p_person->LinkSame)
+    for (i = 0; person > 0; person = p_person->LinkSame, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same type things list");
+            break;
+        }
         p_person = &things[person];
         if ((p_person->Flag & TngF_Persuaded) == 0)
             continue;
@@ -3648,10 +3271,15 @@ void mission_over_gain_personnel_from_persuaded_crowd(void)
 {
     struct Thing *p_person;
     ThingIdx person;
+    short i;
 
     person = get_thing_same_type_head(TT_PERSON, -1);
-    for (; person > 0; person = p_person->LinkSame)
+    for (i = 0; person > 0; person = p_person->LinkSame, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same type things list");
+            break;
+        }
         p_person = &things[person];
         if ((p_person->Flag & TngF_Persuaded) == 0)
             continue;
@@ -3887,10 +3515,10 @@ void update_mission_list_to_mission_state(ushort missi, sbyte state)
     if (state == MResol_COMPLETED) {
         mission_list[missi].Complete = state;
     } else if (mission_remain_until_success(missi)) {
-          mission_list[missi].Complete = MResol_UNDECIDED;
-          set_mission_state_using_state_slot(missi, MResol_UNDECIDED);
+        mission_list[missi].Complete = MResol_UNDECIDED;
+        set_mission_state_using_state_slot(missi, MResol_UNDECIDED);
     } else {
-          mission_list[missi].Complete = state;
+        mission_list[missi].Complete = state;
     }
 }
 
@@ -4059,7 +3687,6 @@ void play_post_mission_fmv(ubyte misend)
     case OMiSta_CampaignDone:
         init_outro();
         overall_scale = get_overall_scale_max();
-        unkn_flags_01 &= ~0x01;
         break;
     }
 }
@@ -4220,10 +3847,13 @@ void campaign_new_game_prepare(void)
     load_objectives_text();
 
     load_city_data(0);
-    init_weapon_text();
-    load_city_txt();
-    player_mission_agents_reset(local_player_no);
-    init_variables();
+    load_wep_mod_desc_text();
+    load_city_prop_text();
+    reset_frontend_player_state();
+
+    player_mission_agents_toggle_reset(local_player_no);
+    global_date_new_game_reset();
+    init_unkn6_adjustable_variables();
     srm_reset_research();
     init_agents();
 
@@ -4246,10 +3876,13 @@ ubyte goto_savegame(ubyte click)
     ingame.Flags &= ~GamF_MortalGame;
 
     load_city_data(0);
-    init_weapon_text();
-    load_city_txt();
-    player_mission_agents_reset(local_player_no);
-    init_variables();
+    load_wep_mod_desc_text();
+    load_city_prop_text();
+    reset_frontend_player_state();
+
+    player_mission_agents_toggle_reset(local_player_no);
+    global_date_new_game_reset();
+    init_unkn6_adjustable_variables();
     srm_reset_research();
     init_agents();
 
@@ -4262,9 +3895,28 @@ ubyte goto_savegame(ubyte click)
     return 1;
 }
 
+void net_new_game_prepare(void)
+{
+    switch_net_screen_boxes_to_initiate();
+
+    load_missions(background_type);
+    load_objectives_text();
+
+    selected_net_user = -1;
+    selected_net_session = -1;
+    reset_world_screen_player_state();
+
+    reinit_unkn6_adjustable_variables();
+    srm_reset_research();
+    init_agents();
+
+    net_player_chat_init();
+    net_grpaint_clear_op();
+}
+
 ubyte do_storage_NEW_MORTAL(ubyte click)
 {
-    if (login_control__State != LognCt_Unkn6)
+    if (login_control[0].State != LognCt_Unkn6)
         return 0;
 
     if (strlen(login_name) == 0)
@@ -4991,16 +4643,16 @@ static ubyte process_mouse_inputs_body(void)
         // First-person, firing while a movement key is held: keyboard control
         // only moves while a step packet arrives every turn, and each turn has
         // one packet. Every other turn, skip the aim packet and let the
-        // keyboard step through instead. Its trigger flag keeps the weapon
-        // firing (and charging) at the aimed person; a shot at a ground or
-        // wall point keeps its target in VX/VZ, which the step overwrites, so
-        // those fire on the aim turns only.
+        // keyboard step through instead, with its trigger flag held. The
+        // trigger must stay set on EVERY turn: a charging weapon fires the
+        // moment TngF_TriggerUse clears. The aim survives the step - a thing
+        // target is PTarget, and a player agent's ground/face aim is stored in
+        // the player's user vector (thing_shoot_at_point), not in VX/VZ.
         if (fpv_active && (gameturn & 1) &&
           (is_gamekey_kbd_pressed(GKey_UP) || is_gamekey_kbd_pressed(GKey_DOWN) ||
            is_gamekey_kbd_pressed(GKey_LEFT) || is_gamekey_kbd_pressed(GKey_RIGHT)))
         {
-            if ((p_locplayer->TargetType != 3) && (p_locplayer->field_102 > 0))
-                p_locplayer->UserInput[mouser].Bits |= SpUIn_DoTrigger;
+            p_locplayer->UserInput[mouser].Bits |= SpUIn_DoTrigger;
             return did_inp;
         }
         if (p_locplayer->TargetType == 3)
@@ -5135,8 +4787,7 @@ ubyte do_user_interface(void)
                 p_locplayer->PanelState[mouser] = PANEL_STATE_SEND_MESSAGE;
                 reset_buffered_keys();
                 player_message_clear(local_player_no);
-                scanner_unkn370 = 0;
-                scanner_unkn3CC = 0;
+                panel_objective_info_start();
                 did_inp |= GINPUT_DIRECT;
             }
         }
@@ -5558,7 +5209,6 @@ void show_menu_screen_st0(void)
 
     players_init_default_control_mode();
 
-    login_control__State = LognCt_Unkn6;
     sprintf(net_unkn2_text, "01234567890");
 
     {
@@ -5569,27 +5219,25 @@ void show_menu_screen_st0(void)
         mission_briefing_text = (char *)scratch_malloc_mem + pos;
         pos += mission_briefing_text_len;
 
-        netscan_text = (char *)scratch_malloc_mem + pos;
-        pos += netscan_text_len;
+        memload_netscan_text = (char *)scratch_malloc_mem + pos;
+        pos += memload_netscan_text_len;
 
-        weapon_text = (char *)scratch_malloc_mem + pos;
-        pos += weapon_text_len;
+        memload_wep_mod_desc_text = (char *)scratch_malloc_mem + pos;
+        pos += memload_wep_mod_desc_text_len;
 
-        memload = (ubyte *)scratch_malloc_mem + pos;
-        pos += memload_len;
+        memload_city_prop_text = (char *)scratch_malloc_mem + pos;
+        pos += memload_city_prop_text_len;
 
         purple_draw_list = (struct PurpleDrawItem *)((ubyte *)scratch_malloc_mem + pos);
     }
 
-    ingame.Credits = 50000;
-
-    global_date.Day = 2;
-    global_date.Month = 6;
-    global_date.Year = 74;
-
     load_city_data(0);
-    load_city_txt();
-    player_mission_agents_reset(local_player_no);
+    load_city_prop_text();
+
+    player_mission_agents_toggle_reset(local_player_no);
+    global_date_new_game_reset();
+    ingame.Credits = 50000;
+    login_control[0].State = LognCt_Unkn6;
 
     debug_trace_place(17);
     // Need to set screen type before gfx background is reloaded
@@ -5605,41 +5253,21 @@ void show_menu_screen_st0(void)
     net_system_init0();
 }
 
-void init_net_players(void)
+void update_mission_time(TbBool a1)
 {
-    int i;
-    for (i = 0; i < 5; i++) {
-        LbMemorySet(&net_players[i], '\0', sizeof(struct NetPlayer2));
-    }
-}
-
-void net_new_game_prepare(void)
-{
-    switch_net_screen_boxes_to_initiate();
-    login_control__State = LognCt_Unkn6;
-    byte_15516D = -1;
-    byte_15516C = -1;
-    ingame.Credits = 50000;
-    ingame.CashAtStart = 50000;
-    login_control__TechLevel = 4;
-    reset_world_screen_player_state();
-    login_control__City = -1;
-    ingame.Expenditure = 0;
-    net_game_play_flags = NGPF_Unkn20 | NGPF_Unkn10 | NGPF_Unkn08 | NGPF_Unkn04;
-    login_control__Money = starting_cash_amounts[4];
-    init_agents();
-    load_missions(background_type);
-    load_objectives_text();
-    srm_reset_research();
-    init_net_players();
-    draw_flic_purple_list(ac_purple_unkn1_data_to_screen);
-}
-
-
-void update_mission_time(char a1)
-{
+#if 0
     asm volatile ("call ASM_update_mission_time\n"
         : : "a" (a1));
+#endif
+    if (a1)
+    {
+        // dword_1C4B84 = gameturn; //TODO no function - remove
+        return;
+    }
+    //dword_1C4B88 = gameturn; //TODO no function - remove
+
+    mission_status_time_rand_progress(open_brief);
+    global_date_update_after_mission();
 }
 
 void show_menu_screen_st2(void)
@@ -5665,16 +5293,16 @@ void show_menu_screen_st2(void)
     {
       update_mission_time(0);
       selected_city_id = -1;
-      byte_1C4AA3 = brief_store[open_brief - 1].RefNum;
+      open_ref = brief_store[open_brief - 1].RefNum;
       // Original code compared MissionStatus to 0 and 2, is 2 a valid value?
       if ((ingame.MissionStatus != ObvStatu_UNDECIDED) && (ingame.MissionStatus != ObvStatu_FAILED))
       {
-            memcpy(&mission_status[0], &mission_status[open_brief],
+            LbMemoryCopy(&mission_status[0], &mission_status[open_brief],
               sizeof(struct MissionStatus));
             delete_mail(open_brief - 1, MlTp_Mission);
             open_brief = 0;
-            old_mission_brief = 0;
-            cities[unkn_city_no].Info = 0;
+            clear_city_netscan(map_hl_city_id);
+            reset_brief_screen_player_state();
       }
       else
       {
@@ -5702,8 +5330,8 @@ void show_menu_screen_st2(void)
       }
     }
 
-    init_weapon_text();
-    load_city_txt();
+    load_wep_mod_desc_text();
+    load_city_prop_text();
 
     update_options_screen_state();
 
@@ -5715,33 +5343,6 @@ void show_menu_screen_st2(void)
     net_system_init2();
 }
 
-ushort find_mission_with_mapid(short mapID, short mission_limit)
-{
-    ushort i;
-    for (i = 1; i < mission_limit; i++)
-    {
-        if (mission_list[i].MapNo == mapID) {
-            return i;
-        }
-    }
-    return 0;
-}
-
-/** Searches for mission taking place in given city, within mission chain specified by the brief.
- */
-ushort find_mission_for_city_in_brief(short brief, sbyte city_no)
-{
-    ushort missi;
-
-    for (missi = brief_store[brief].Mission; missi != 0;
-      missi = mission_list[missi].SpecialTrigger[0])
-    {
-        if (mission_list[missi].MapNo == cities[city_no].MapID)
-            break;
-    }
-    return missi;
-}
-
 void update_open_brief(void)
 {
     short brief;
@@ -5750,7 +5351,7 @@ void update_open_brief(void)
     {
         ushort missi;
 
-        missi = find_mission_for_city_in_brief(brief, unkn_city_no);
+        missi = find_mission_for_city_in_brief(brief, map_hl_city_id);
         if (missi != 0) {
             open_brief = brief + 1;
             break;
@@ -5777,7 +5378,9 @@ void show_load_and_prep_mission(void)
         {
             ushort missi;
             ingame.MissionNo = 1;
-            missi = find_mission_with_mapid(cities[login_control__City].MapID, next_mission);
+            missi = 0;
+            if (login_control[0].City != -1)
+                missi = find_first_mission_with_map(cities[login_control[0].City].MapID);
             if (missi > 0) {
                 ingame.MissionNo = missi;
             }
@@ -5788,9 +5391,12 @@ void show_load_and_prep_mission(void)
         else
         {
             ushort missi;
-            missi = find_mission_for_city_in_brief(open_brief - 1, unkn_city_no);
+            missi = find_mission_for_city_in_brief(open_brief - 1, map_hl_city_id);
             load_mission_name_text(missi);
             ingame.CurrentMission = missi;
+            // The names are propagated by fenet only in network game
+            net_player_names_clear();
+            net_player_name_set(0, login_name);
             debug_trace_place(12);
         }
     }
@@ -5823,18 +5429,14 @@ void show_load_and_prep_mission(void)
     if (start_into_mission)
     {
         clear_open_mission_status();
+        update_mission_time(1);
         if (in_network_game)
         {
-            update_mission_time(1);
             gameturn = 0;
         }
         else
         {
-            net_unkn2_names_clear();
-            strncpy(unkn2_names[0], login_name, 16);
-
-            update_mission_time(1);
-            cities[unkn_city_no].Info = 0;
+            clear_city_netscan(map_hl_city_id);
             mission_result = 0;
         }
         if (!in_network_game)
@@ -5846,7 +5448,7 @@ void show_load_and_prep_mission(void)
         }
         debug_trace_place(19);
     }
-    render_anim_turn = gameturn;
+    render_clock_set_turn(gameturn);
 
     // Set up remaining graphics data and controls
     if (start_into_mission)
@@ -5861,7 +5463,7 @@ void show_load_and_prep_mission(void)
 
         if (in_network_game)
         {
-            if (nsvc.I.Type != NetSvc_IPX)
+            if (!netgame_service_is_multi_client_capable())
                 ingame.InNetGame_UNSURE = ((1 << 0) | (1 << 1)); // two players
             ingame.DetailLevel = 0;
             bang_set_detail(ingame.DetailLevel == 0);
@@ -6027,7 +5629,7 @@ void apply_change_screen(void)
         change_screen = ChSCRT_NONE;
         screentype = SCRT_WORLDMAP;
         if (selected_city_id != -1)
-          unkn_city_no = selected_city_id;
+          map_hl_city_id = selected_city_id;
     }
     if (change_screen == ChSCRT_CRYO)
     {
@@ -6037,8 +5639,8 @@ void apply_change_screen(void)
         update_cybmod_cost_text();
         redraw_screen_flag = 1;
         reset_mod_draw_states_flag08();
-        current_drawing_mod = 0;
-        new_current_drawing_mod = 0;
+        current_drawing_mod = ModDPt_CHEST;
+        new_current_drawing_mod = ModDPt_CHEST;
         edit_flag = 0;
         change_screen = ChSCRT_NONE;
     }
@@ -6201,11 +5803,11 @@ void show_menu_screen(void)
 
     input_processing_end();
 
-    if (login_control__State == LognCt_Unkn5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
         net_unkn_func_33();
     }
-    else if (login_control__State == LognCt_Unkn8)
+    else if (login_control[0].State == LognCt_Unkn8)
     {
         start_into_mission = 1;
         in_network_game = 1;
@@ -6214,7 +5816,7 @@ void show_menu_screen(void)
         net_players_num = LbNetworkSessionNumberPlayers();
         switch_net_screen_boxes_to_initiate();
         net_players_copy_equip_and_cryo_now();
-        init_net_players();
+        net_player_chat_init();
     }
 
     memcpy(lbDisplay.WScreen, back_buffer, lbDisplay.GraphicsScreenWidth * lbDisplay.GraphicsScreenHeight);
@@ -6252,7 +5854,7 @@ void show_menu_screen(void)
 
     mouse_sprite_animate();
 
-    if ( start_into_mission || map_editor )
+    if (start_into_mission || map_editor)
     {
         show_load_and_prep_mission();
         data_1c498d = 2;
@@ -6310,8 +5912,7 @@ void draw_game(void)
 {
     // One more frame is about to be drawn. The counters the drawing uses
     // advance here, so that they follow the frames and not the game turns.
-    drawturn++;
-    render_anim_turn++;
+    render_clock_next_frame(RENDER_ANIM_TURN_UNIT);
 
     switch (ingame.DisplayMode)
     {
@@ -6339,22 +5940,11 @@ ubyte critical_action_input(void)
     TbKeyCode key;
 
     strcpy(locstr, "Confirm Critical Action Y/N?");
+
     DangerMusicFadeSwitch(2, 4u);
     SetMusicTempo(110, 1000);
-    {
-        int x, y, w, h;
-        short tx_height;
 
-        tx_height = my_char_height('A');
-        w = my_string_width(locstr) + 2 * tx_height;
-        h = 3 * tx_height;
-        x = (lbDisplay.GraphicsWindowWidth - w) / 2;
-        y = (lbDisplay.GraphicsWindowHeight - h) / 2;
-
-        draw_purple_rect(x, y, w, h, 0);
-        draw_text(x + tx_height, y + tx_height, locstr, 0xC);
-    }
-
+    draw_message_box(locstr);
     key = screen_wait_seconds_or_until_yesno_key(20);
 
     DangerMusicFadeSwitch(1, 1);
@@ -6475,9 +6065,9 @@ void draw_mission_concluded(void)
     tm = (dos_clock() - ingame.fld_unkC91) / 100;
     if (ingame.fld_unkCB5)
     {
-        sprintf(unknmsg_str, "%s %s: %s ", gui_strings[GSTR_CHK_MISSION_STA_PRE],
-          gui_strings[GSTR_ENM_MISSION_STATUS + 1 + ingame.MissionStatus], scroll_text);
-        data_15319c = unknmsg_str;
+        sprintf(mission_status_text, "%s %s: %s ", gui_strings[GSTR_CHK_MISSION_STA_PRE],
+          gui_strings[GSTR_ENM_MISSION_STATUS + 1 + ingame.MissionStatus], scrollinfo_text);
+        panel_conclusion_info_set(mission_status_text);
     }
     else
     {
@@ -6487,24 +6077,15 @@ void draw_mission_concluded(void)
         tm_m = tm / 60;
         tm_s = tm % 60;
 
-        sprintf(unknmsg_str, "%s %s %s %s %02d:%02d:%02d", gui_strings[GSTR_CHK_MISSION_STA_PRE],
+        sprintf(mission_status_text, "%s %s %s %s %02d:%02d:%02d", gui_strings[GSTR_CHK_MISSION_STA_PRE],
           gui_strings[GSTR_ENM_MISSION_STATUS + 1 + ingame.MissionStatus],
           gui_strings[GSTR_CHK_MISSION_STA_SUF_KEYS], gui_strings[GSTR_CHK_MISSION_STA_TIME],
           tm_h, tm_m % 60, tm_s);
-        data_15319c = unknmsg_str;
-        scroll_text = unknmsg_str;
-        LbStringToUpper(unknmsg_str);
+        LbStringToUpper(mission_status_text);
+        panel_conclusion_info_set(mission_status_text);
+        scrollinfo_text = mission_status_text;
     }
-    {
-        int scr_x, scr_y;
-
-        // TODO the text position should be computed based on position of panels loaded from file
-        scr_x = 11 * pop1_sprites_scale;
-        scr_y = 26 * pop1_sprites_scale;
-
-        lbDisplay.DrawColour = SCANNER_colour[ScnClr_Text];
-        AppTextDrawMissionStatus(scr_x, scr_y, data_15319c);
-    }
+    panel_conclusion_info_draw();
 }
 
 void input_mission_concluded(void)
@@ -6702,7 +6283,7 @@ void game_process_orbital_station_explode(void)
     {
         unkn01_downcount--;
         LOGDBG("unkn01_downcount = %ld", unkn01_downcount);
-        if ( unkn01_downcount == 40 ) {
+        if (unkn01_downcount == 40) {
             mapwho_unkn01(unkn01_pos_x, unkn01_pos_y);
         }
         else if (unkn01_downcount < 40) {
@@ -6764,8 +6345,10 @@ void game_process(void)
 
         if (new_logical_turn)
         {
-            if (debug_hud_things)
+            if (debug_hud_things) {
+                bad_tile_debug();
                 things_debug_hud();
+            }
             if (ingame.DisplayMode != DpM_PURPLEMNU)
                 process_packets();
             joy_input();
@@ -6812,7 +6395,7 @@ void game_process(void)
             update_unkn_changing_colors();
             game_process_orbital_station_explode();
             gameturn++;
-            render_anim_turn = gameturn;
+            render_clock_set_turn(gameturn);
             scene_post_effect_prepare();
         }
 

@@ -58,15 +58,11 @@ struct ScreenBox options_gfx_box = {0};
 struct ScreenButton options_gfx_buttons[GFX_TOGGLE_OPTIONS_COUNT * 2 + GFX_MULTIVAL_OPTIONS_COUNT] = {0};
 struct ScreenButton options_gfx_labels[GFX_TOGGLE_OPTIONS_COUNT+GFX_MULTIVAL_OPTIONS_COUNT] = {0};
 
-extern short word_1C4866[3];
+short word_1C4866[3];
 
-extern short textpos[10];
+short textpos[10];
 
 /******************************************************************************/
-
-ubyte ac_change_panel_permutation(ubyte click);
-ubyte ac_change_trenchcoat_preference(ubyte click);
-ubyte ac_flashy_draw_purple_label(struct ScreenButton *p_button);
 
 void show_audio_volume_box_func_02(short scr_x, short scr_y, short a3, short a4, TbPixel colour)
 {

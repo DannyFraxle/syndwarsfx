@@ -26,6 +26,7 @@
 #include "cybmod.h"
 #include "display.h"
 #include "fecryo.h"
+#include "feequip.h"
 #include "femain.h"
 #include "game_data.h"
 #include "game_options.h"
@@ -50,17 +51,19 @@ struct ScreenTextBox research_progress_button = {0};
 struct ScreenBox research_graph_box = {0};
 struct ScreenButton research_list_buttons[2] = {0};
 
-extern ubyte research_completed;// = 0;
-extern ubyte research_on_weapons;// = true;
+ubyte research_completed = 0;
+ubyte research_on_weapons = true;
 ubyte research_selected_wep = 0;
 ubyte research_selected_mod = 0;
+
+u32 new_weapons_researched;
+u32 new_mods_researched;
+ubyte scientists_lost;
 
 /******************************************************************************/
 
 ubyte do_research_submit(ubyte click);
 ubyte do_research_suspend(ubyte click);
-ubyte ac_do_unkn12_WEAPONS_MODS(ubyte click);
-ubyte ac_show_unkn21_box(struct ScreenTextBox *box);
 
 TbBool research_weapon_daily_progress(void)
 {
@@ -298,10 +301,7 @@ ubyte show_unkn21_box(struct ScreenTextBox *p_box)
                   lbDisplay.DrawFlags = 0;
               }
               lbDisplay.DrawFlags |= 0x8000;
-              if (background_type == 1)
-                  text = gui_strings[30 + line];
-              else
-                  text = gui_strings[0 + line];
+              text = weapon_full_name(line + 1);
               draw_text_purple_list2(3, scr_y, text, 0);
               lbDisplay.DrawFlags = 0;
               scr_y += ln_height;
@@ -362,10 +362,7 @@ ubyte show_unkn21_box(struct ScreenTextBox *p_box)
     {
         if (research.CurrentWeapon != -1)
         {
-            if (background_type == 1)
-                text = gui_strings[30 + research.CurrentWeapon];
-            else
-                text = gui_strings[0 + research.CurrentWeapon];
+            text = weapon_full_name(research.CurrentWeapon + 1);
             draw_text_purple_list2(4, 25, text, 0);
         }
     }

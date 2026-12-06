@@ -23,6 +23,7 @@
 #include "ssampply.h"
 
 #include "bigmap.h"
+#include "campaign.h"
 #include "display.h"
 #include "game.h"
 #include "game_options.h"
@@ -45,15 +46,74 @@ ubyte default_agent_tiles_z[8] = {
 ushort netgame_agent_pos_x[PLAYERS_LIMIT][4];
 ushort netgame_agent_pos_z[PLAYERS_LIMIT][4];
 
+struct AgentInfo cryo_agents;
 ubyte playable_agents;
+
+PlayerInfo players[PLAYERS_LIMIT];
+PlayerIdx local_player_no;
+
+char net_player_names[PLAYERS_LIMIT][16];
 /******************************************************************************/
 
-void player_mission_agents_reset(PlayerIdx plyr)
+void player_mission_agents_toggle_reset(PlayerIdx plyr)
 {
     PlayerInfo *p_plyr;
 
     p_plyr = &players[plyr];
     p_plyr->MissionAgents = 0x0F;
+}
+
+void cryo_agents_assign_random_names_and_sex(void)
+{
+    ushort name_rnd, name_rnd_limit;
+    ushort i;
+
+    if (background_type == 1) {
+        name_rnd_limit = 51 - CRYO_PODS_MAX_COUNT;
+    } else {
+        name_rnd_limit = 101 - CRYO_PODS_MAX_COUNT;
+    }
+    name_rnd = LbRandomAnyShort() % name_rnd_limit;
+    for (i = 0; i < CRYO_PODS_MAX_COUNT; i++)
+    {
+        cryo_agents.RandomName[i] = name_rnd + i;
+    }
+    for (i = 0; i < 32; i++)
+    {
+        ushort slot1, slot2;
+        ubyte tmpval;
+
+        slot1 = LbRandomAnyShort() % CRYO_PODS_MAX_COUNT;
+        slot2 = LbRandomAnyShort() % CRYO_PODS_MAX_COUNT;
+        if (slot1 == slot2)
+            continue;
+        tmpval = cryo_agents.RandomName[slot1];
+        cryo_agents.RandomName[slot1] = cryo_agents.RandomName[slot2];
+        cryo_agents.RandomName[slot2] = tmpval;
+    }
+
+    cryo_agents.Sex = (LbRandomAnyShort() << 16) | LbRandomAnyShort();
+}
+
+void cryo_agent_clear_wep_mod(ushort cryo_no)
+{
+    ushort wepfp;
+
+    cryo_agents.Weapons[cryo_no] = 0;
+    cryo_agents.Mods[cryo_no].Mods = 0;
+
+    for (wepfp = 0; wepfp < WFRPK_COUNT; wepfp++) {
+        cryo_agents.FourPacks[cryo_no].Amount[wepfp] = 0;
+    }
+}
+
+void cryo_agents_clear_wep_mod(void)
+{
+    ushort cryo_no;
+
+    for (cryo_no = 0; cryo_no < CRYO_PODS_MAX_COUNT; cryo_no++) {
+        cryo_agent_clear_wep_mod(cryo_no);
+    }
 }
 
 void player_update_from_cryo_agent(ushort cryo_no, PlayerInfo *p_player, ushort plagent)
@@ -413,26 +473,27 @@ TbBool player_cryo_transfer_weapon_between_agents(ushort from_cryo_no,
     return added;
 }
 
-const char *get_cryo_agent_name(ushort cryo_no)
+const char *get_cryo_agent_name(short cryo_no)
 {
     ushort rndname;
+    ushort strid;
 
-    if (selected_agent < 0)
+    if ((cryo_no < 0) || (cryo_no >= CRYO_PODS_MAX_COUNT))
         return gui_strings[536];
 
     rndname = cryo_agents.RandomName[cryo_no];
     if (background_type == 1)
     {
-        if (cryo_agents.Sex & (1 << selected_agent))
-            return gui_strings[227 + rndname];
+        if (cryo_agents.Sex & (1 << cryo_no))
+            strid = 227 + rndname;
         else
-            return gui_strings[177 + rndname];
+            strid = 177 + rndname;
     }
     else
     {
-        return gui_strings[77 + rndname];
+        strid = 77 + rndname;
     }
-
+    return gui_strings[strid];
 }
 
 void remove_agent(ubyte cryo_no)
@@ -721,7 +782,7 @@ int place_default_player(PlayerIdx plyr, TbBool replace)
 
     p_player = &players[plyr];
     if (in_network_game)
-        new_type = group_types[plyr];
+        new_type = group_factions[plyr];
     else
         new_type = -1;
 
@@ -797,6 +858,21 @@ void place_single_player(void)
     playable_agents = pl_agents;
     if (pl_agents == 0)
       place_default_player(0, 1);
+}
+
+void net_player_names_clear(void)
+{
+    ushort plyr;
+
+    for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++) {
+        net_player_names[plyr][0] = '\0';
+    }
+}
+
+void net_player_name_set(PlayerIdx plyr, const char *nname)
+{
+    assert(plyr < PLAYERS_LIMIT);
+    strncpy(net_player_names[plyr], nname, sizeof(net_player_names[0]));
 }
 
 /******************************************************************************/

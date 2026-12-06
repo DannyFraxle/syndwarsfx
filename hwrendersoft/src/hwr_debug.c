@@ -59,9 +59,9 @@ extern unsigned short     next_object;
 
 /* Camera globals (same symbols as source_sw.c uses). */
 extern int32_t        engn_xc, engn_yc, engn_zc;
-extern int32_t        dword_176D10, dword_176D14;
-extern int32_t        dword_176D18, dword_176D1C;
-extern int32_t        dword_176D3C, dword_176D40;
+extern int32_t        transf_vec_yaw_x, transf_vec_yaw_z;
+extern int32_t        transf_vec_tlt_y, transf_vec_tlt_xz;
+extern int32_t        transf_scr_center_x, transf_scr_center_y;
 extern unsigned short overall_scale;
 extern int32_t        game_perspective;
 
@@ -372,7 +372,7 @@ static void dbg_dump_positions(void)
     if (!f) return;
 
     fprintf(f, "Camera: engn_xc=%d engn_yc=%d engn_zc=%d\n", engn_xc, engn_yc, engn_zc);
-    fprintf(f, "Camera: d10=%d d14=%d d18=%d d1c=%d\n", dword_176D10, dword_176D14, dword_176D18, dword_176D1C);
+    fprintf(f, "Camera: d10=%d d14=%d d18=%d d1c=%d\n", transf_vec_yaw_x, transf_vec_yaw_z, transf_vec_tlt_y, transf_vec_tlt_xz);
     fprintf(f, "Camera: scale=%d persp=%d\n", overall_scale, game_perspective);
     fprintf(f, "things_used=%d next_object=%d next_full_light=%d\n", things_used, next_object, next_full_light);
 

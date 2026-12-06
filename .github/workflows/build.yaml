@@ -73,9 +73,9 @@ jobs:
 
       - name: Configure
         env:
-          CFLAGS: "-m32"
-          CXXFLAGS: "-m32"
-          LDFLAGS: "-m32"
+          CFLAGS: "-m32 -fno-PIC -fno-PIE"
+          CXXFLAGS: "-m32 -fno-PIC -fno-PIE"
+          LDFLAGS: "-m32 -fno-PIC -fno-PIE"
           PKG_CONFIG_PATH: "/usr/lib/i386-linux-gnu/pkgconfig"
         run: |
           mkdir -p release; cd release
@@ -150,23 +150,29 @@ jobs:
           install: >-
               git
               unzip
-              mingw-w64-i686-python-pip
+              python
+              python-pip
               mingw-w64-i686-toolchain
               mingw-w64-i686-autotools
-              mingw-w64-i686-libpng
-              mingw-w64-i686-SDL2
-              mingw-w64-i686-libvorbis
-              mingw-w64-i686-libogg
+
 
       - name: Manual install of extra MSYS2 packages
         run: |
           # package no longer supported: mingw-w64-i686-openal
           pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libmysofa-1.3.4-1-any.pkg.tar.zst
           pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-openal-1.25.2-1-any.pkg.tar.zst
+          pacman -U --noconfirm --needed --assume-installed mingw-w64-i686-vulkan=999 https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-SDL2-2.32.8-1-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libogg-1.3.6-1-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libvorbis-1.3.7-3-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libpng-1.6.59-2-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libcddb-1.3.2-6-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libcdio-2.3.0-1-any.pkg.tar.zst
+          pacman -U --noconfirm https://repo.msys2.org/mingw/mingw32/mingw-w64-i686-libcdio-paranoia-10.2%2B2.0.2-1-any.pkg.tar.zst
+
 
       - name: Install python modules
         run: |
-          python -m pip install polib
+          python -m pip install --break-system-packages polib
 
       - name: Install WildMIDI
         run: |
@@ -181,9 +187,9 @@ jobs:
 
       - name: Configure
         env:
-          CFLAGS: "-m32"
-          CXXFLAGS: "-m32"
-          LDFLAGS: "-m32"
+          CFLAGS: "-m32 -fno-PIC -fno-PIE"
+          CXXFLAGS: "-m32 -fno-PIC -fno-PIE"
+          LDFLAGS: "-m32 -fno-PIC -fno-PIE"
         run: |
           mkdir -p release; cd release
           ../configure --prefix="/" --disable-lb-wscreen-control
@@ -292,6 +298,13 @@ jobs:
           cd release
           unzip -q ../util-nsis.zip -d util-nsis
           rm ../util-nsis.zip
+          cp -v /mingw32/bin/cd-paranoia.exe        util-nsis/
+          cp -v /mingw32/bin/libcdio_cdda-2.dll     util-nsis/
+          cp -v /mingw32/bin/libcdio-19.dll         util-nsis/
+          cp -v /mingw32/bin/libcdio_paranoia-2.dll util-nsis/
+          cp -v /mingw32/bin/libwinpthread-1.dll    util-nsis/
+          cp -v /mingw32/bin/libiconv-2.dll         util-nsis/
+          cp -v /mingw32/bin/libgcc_s_dw2-1.dll     util-nsis/
 
       - name: Build installer
         uses: joncloud/makensis-action@v4.1

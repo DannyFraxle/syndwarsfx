@@ -30,6 +30,11 @@
 #include "game_options.h"
 /******************************************************************************/
 
+struct WarFlag war_flags[PEOPLE_GROUPS_LIMIT];
+struct GroupAction group_actions[PEOPLE_GROUPS_LIMIT+1];
+
+/******************************************************************************/
+
 TbBool things_check_same_group(ThingIdx tng1, ThingIdx tng2)
 {
     struct Thing *p_thing1;
@@ -164,14 +169,14 @@ short find_unused_group_id(TbBool largest)
     }
     if (largest)
     {
-        for (group = PEOPLE_GROUPS_COUNT-1; group > 0; group--) {
+        for (group = PEOPLE_GROUPS_LIMIT-1; group > 0; group--) {
             if ((used_groups & (1 << group)) == 0)
                 return group;
         }
     }
     else
     {
-        for (group = 1; group < PEOPLE_GROUPS_COUNT; group++) {
+        for (group = 1; group < PEOPLE_GROUPS_LIMIT; group++) {
             if ((used_groups & (1 << group)) == 0)
                 return group;
         }
@@ -207,14 +212,14 @@ ushort count_people_in_group(ushort group, short subtype)
 TbBool groups_equal(short grp1, short grp2)
 {
     // TODO why are we disallowing outranged groups to be treated as same?
-    return ((grp1 == grp2) && (grp1 < PEOPLE_GROUPS_COUNT) && (grp2 < PEOPLE_GROUPS_COUNT));
+    return ((grp1 == grp2) && (grp1 < PEOPLE_GROUPS_LIMIT) && (grp2 < PEOPLE_GROUPS_LIMIT));
 }
 
 void groups_copy(short pv_group, short nx_group, ubyte allow_kill)
 {
     int i;
 
-    for (i = 0; i < PEOPLE_GROUPS_COUNT; i++)
+    for (i = 0; i < PEOPLE_GROUPS_LIMIT; i++)
     {
         if (i == pv_group)
         {
@@ -373,7 +378,7 @@ void thing_groups_clear_all_actions(void)
 {
     short group;
 
-    for (group = 0; group < PEOPLE_GROUPS_COUNT; group++)
+    for (group = 0; group < PEOPLE_GROUPS_LIMIT; group++)
     {
         thing_group_clear_action(group);
     }
@@ -381,12 +386,18 @@ void thing_groups_clear_all_actions(void)
 
 TbBool all_group_members_destroyed(ushort group)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!thing_is_destroyed(thing))
             return false;
@@ -396,12 +407,18 @@ TbBool all_group_members_destroyed(ushort group)
 
 TbBool all_group_persuaded(ushort group)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!person_is_persuaded(thing) || ((things[p_thing->Owner].Flag & TngF_PlayerAgent) == 0))
         {
@@ -424,12 +441,18 @@ ubyte all_group_arrived(ushort group, short x, short y, short z, int radius)
 
 TbBool group_has_all_killed_or_persuaded_by_player(ushort group, ushort plyr)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!person_is_persuaded_by_player(thing, plyr))
         {
@@ -442,12 +465,18 @@ TbBool group_has_all_killed_or_persuaded_by_player(ushort group, ushort plyr)
 
 TbBool group_has_all_survivors_in_vehicle(ushort group, ThingIdx vehicle)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!person_is_in_vehicle(p_thing, vehicle))
         {
@@ -460,14 +489,20 @@ TbBool group_has_all_survivors_in_vehicle(ushort group, ThingIdx vehicle)
 
 TbBool group_has_no_less_members_in_vehicle(ushort group, ThingIdx vehicle, ushort amount)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!person_is_dead(thing) && !thing_is_destroyed(thing))
         {
@@ -482,14 +517,20 @@ TbBool group_has_no_less_members_in_vehicle(ushort group, ThingIdx vehicle, usho
 
 TbBool group_has_no_less_members_persuaded_by_player(ushort group, ushort plyr, ushort amount)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (person_is_persuaded_by_player(thing, plyr))
             n++;
@@ -501,14 +542,20 @@ TbBool group_has_no_less_members_persuaded_by_player(ushort group, ushort plyr, 
 
 TbBool group_has_no_less_members_killed_or_persuaded_by_player(ushort group, ushort plyr, ushort amount)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (person_is_persuaded_by_player(thing, plyr) ||
           person_is_dead(thing) || thing_is_destroyed(thing))
@@ -521,14 +568,20 @@ TbBool group_has_no_less_members_killed_or_persuaded_by_player(ushort group, ush
 
 TbBool group_has_no_less_members_dead(ushort group, ushort amount)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (person_is_dead(thing) || thing_is_destroyed(thing))
             n++;
@@ -540,8 +593,9 @@ TbBool group_has_no_less_members_dead(ushort group, ushort amount)
 
 TbBool group_has_no_less_members_near_thing(ThingIdx neartng, ushort group, ushort amount, ushort radius)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
     short nearX, nearZ;
 
@@ -559,10 +613,15 @@ TbBool group_has_no_less_members_near_thing(ThingIdx neartng, ushort group, usho
         nearZ = p_neartng->Z;
     }
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (!person_is_dead(thing) && !thing_is_destroyed(thing))
         {
@@ -577,14 +636,20 @@ TbBool group_has_no_less_members_near_thing(ThingIdx neartng, ushort group, usho
 
 TbBool group_has_no_less_members_persuaded_by_person(ushort group, ThingIdx owntng, ushort amount)
 {
-    ThingIdx thing;
     struct Thing *p_thing;
+    ThingIdx thing;
+    short i;
     ushort n;
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n = 0;
     thing = same_type_head[256 + group];
-    for (; thing > 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same group things list");
+            break;
+        }
         p_thing = &things[thing];
         if (person_is_persuaded_by_person(thing, owntng))
             n++;
@@ -823,7 +888,7 @@ void unkn_truce_groups_sub1(void)
         if (((1 << plyr) & ingame.InNetGame_UNSURE) == 0)
             continue;
 
-        j = byte_1C5C28[plyr];
+        j = net_player_teams[plyr];
         k = pla_grp_count[j];
         playable[8 * j + k] = level_def.PlayableGroups[plyr];
         pla_grp_count[j]++;

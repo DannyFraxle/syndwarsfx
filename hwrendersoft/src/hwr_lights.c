@@ -188,6 +188,7 @@ static HwrLightDefaults hwr_defaults = {
     0.5f,           /* beam_overhead_scale ([beams] overhead_scale) */
     600.0f,         /* fpv_fog_start */
     4500.0f,        /* fpv_fog_end */
+    0.5f,           /* fpv_hit_flash */
     24.0f,          /* fpv_beam_max_px */
 };
 
@@ -656,6 +657,10 @@ static void parse_fpv_line(const char *p)
     } else if (sscanf(p, "beam_width = %f", &fv) == 1) {
         if (fv < 0.0f) fv = 0.0f;
         hwr_defaults.fpv_beam_width = fv;
+    } else if (sscanf(p, "hit_flash = %f", &fv) == 1) {
+        if (fv < 0.0f) fv = 0.0f;
+        if (fv > 1.0f) fv = 1.0f;
+        hwr_defaults.fpv_hit_flash = fv;
     } else if (sscanf(p, "fog_start = %f", &fv) == 1) {
         hwr_defaults.fpv_fog_start = fv;
     } else if (sscanf(p, "fog_end = %f", &fv) == 1) {

@@ -24,6 +24,7 @@
 #include "bfjoyst.h"
 #include "ssampply.h"
 
+#include "campaign.h"
 #include "femain.h"
 #include "feshared.h"
 #include "guiboxes.h"
@@ -36,8 +37,8 @@
 #include "game.h"
 #include "keyboard.h"
 #include "mydraw.h"
-#include "network.h"
 #include "player.h"
+#include "plyr_net.h"
 #include "purpldrw.h"
 #include "sound.h"
 #include "swlog.h"
@@ -48,21 +49,18 @@ struct ScreenButton controls_defaults_button = {0};
 struct ScreenButton controls_save_button = {0};
 struct ScreenButton controls_calibrate_button = {0};
 
-extern ubyte byte_1C4970;
-extern ubyte controls_hlight_gkey;
+ubyte byte_1C4970 = 0;
+ubyte controls_hlight_gkey = 1;
 
 short sheet_columns_x[] = {4, 200, 300};
-
-ubyte ac_do_controls_defaults(ubyte click);
-ubyte ac_do_controls_save(ubyte click);
-ubyte ac_do_controls_calibrate(ubyte click);
-ubyte ac_show_menu_controls_list_box(struct ScreenTextBox *p_box);
 
 /** Game key currently being edited in the controls screen.
  * Max value is 2x max GameKey index - because it also stored distinction
  * between entering keyboard key and joystick key.
  */
 ubyte controls_edited_gkey = 0;
+
+ubyte net_unkn_pos_02 = 0;
 
 /******************************************************************************/
 
@@ -110,6 +108,7 @@ ubyte show_controls_joystick_box(struct ScreenBox *p_box)
     lbFontPtr = small_med_font;
     my_set_text_window(p_box->X + 4, p_box->Y + 4, p_box->Width - 8, p_box->Height - 8);
     ln_height = my_char_height('A');
+    wpos_x = 6;
 
     if ((p_box->Flags & GBxFlg_BkgndDrawn) == 0)
     {
@@ -120,7 +119,6 @@ ubyte show_controls_joystick_box(struct ScreenBox *p_box)
         lbDisplay.DrawFlags &= ~Lb_TEXT_HALIGN_CENTER;
 
         lbFontPtr = small_med_font;
-        wpos_x = 6;
         wpos_y = 10;
         text = gui_strings[GSTR_PLAYERS];
         draw_text_purple_list2(wpos_x, wpos_y, text, 0);
@@ -221,7 +219,7 @@ ubyte show_controls_joystick_box(struct ScreenBox *p_box)
         if (lbDisplay.LeftButton)
         {
             lbDisplay.LeftButton = 0;
-            if (login_control__State != LognCt_Unkn5 || nsvc.I.Type == NetSvc_IPX)
+            if (login_control[0].State != LognCt_NetStarted || netgame_service_is_multi_client_capable())
             {
                 p_locplayer->DoubleMode++;
                 if (p_locplayer->DoubleMode >= LOCAL_USERS_MAX_COUNT)

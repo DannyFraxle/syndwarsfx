@@ -18,6 +18,7 @@
 /******************************************************************************/
 #include "pathtrig.h"
 
+#include "bfkeybd.h"
 #include "bfmath.h"
 #include "bfmemory.h"
 #include <assert.h>
@@ -25,11 +26,15 @@
 #include <limits.h>
 #include <stdlib.h>
 
+#include "drawshape.h"
+#include "engincolour.h"
+
 #include "bigmap.h"
 #include "building.h"
 #include "enginsngobjs.h"
 #include "game.h"
 #include "game_data.h"
+#include "hud_draw.h"
 #include "lvwalk.h"
 #include "thing.h"
 #include "tngcolisn.h"
@@ -71,8 +76,6 @@ extern short link__MapColVectEmptyHead;
  */
 ubyte *ground_map = NULL;
 
-#define MAX_THINGS_ON_TILE 200
-
 enum ThinWallType {
     THIN_BLOCK = 0,
     THIN_PASS = 1,
@@ -80,29 +83,46 @@ enum ThinWallType {
 
 extern const int MOD3[];
 
-int unkn_path_func_001(struct Thing *p_thing, ubyte a2)
+void unkn_path_func_001(struct Thing *p_thing, ubyte a2)
 {
-    int ret;
-    asm volatile ("call ASM_unkn_path_func_001\n"
-        : "=r" (ret) : "a" (p_thing), "d" (a2));
-    return ret;
-}
+    int cor_beg_x, cor_beg_z;
+    ushort pt, pt_max;
+    ushort path;
 
-void path_init8_unkn3(struct Path *path, int ax8, int ay8, int bx8, int by8, int a6)
-{
-    // Pushed through a register holding them: a "g" operand may be placed
-    // relative to the stack pointer, which each push moves.
-    int stkargs[2];
+    if (a2 == 1)
+        return;
 
-    stkargs[0] = (int)(intptr_t)by8;
-    stkargs[1] = (int)(intptr_t)a6;
+    path = p_thing->U.UPerson.PathIndex;
+    pt = p_thing->PathOffset;
+    pt_max = my_paths[path].Flag;
+    cor_beg_x = PRCCOORD_TO_MAPCOORD(p_thing->X);
+    cor_beg_z = PRCCOORD_TO_MAPCOORD(p_thing->Z);
+    while (path > 0)
+    {
+        int cor_end_x, cor_end_y, cor_end_z;
+        int cor_beg_y;
 
-    asm volatile (
-      "push 4(%4)\n"
-      "push 0(%4)\n"
-      "call ASM_path_init8_unkn3\n"
-        : : "a" (path), "d" (ax8), "b" (ay8), "c" (bx8), "S" (stkargs)
-        : "cc", "memory");
+        if (pt >= pt_max)
+            break;
+        cor_end_x = my_paths[path].X[pt & 3];
+        cor_end_z = my_paths[path].Z[pt & 3];
+        cor_beg_y = alt_at_point(cor_beg_x, cor_beg_z) >> 5;
+        cor_end_y = alt_at_point(cor_end_x, cor_end_z) >> 5;
+
+        if (lbShift == KMod_SHIFT) {
+            draw_mapcoord_line_directed_to_target(cor_beg_x, cor_beg_y, cor_beg_z,
+              cor_end_x, cor_end_y, cor_end_z, colour_lookup[2]);
+        } else {
+            draw_mapcoord_line_col(cor_beg_x, cor_beg_y, cor_beg_z,
+              cor_end_x, cor_end_y, cor_end_z, colour_lookup[2]);
+        }
+        cor_beg_x = cor_end_x;
+        cor_beg_z = cor_end_z;
+
+        pt++;
+        if ((pt & 3) == 0)
+            path = my_paths[path].Next;
+    }
 }
 
 //TODO temp copy of static func
@@ -433,6 +453,105 @@ void thin_wall(int x1, int y1, int x2, int y2, ubyte en1, ubyte en2)
         make_clipped_edges(en1, en2);
     }
 #endif
+}
+
+s32 ma_triangle_route_4(int triA, int triB, s32 *p_treert)
+{
+    s32 ret;
+    asm volatile ("call ASM_ma_triangle_route_4\n"
+        : "=r" (ret) : "a" (triA), "d" (triB), "b" (p_treert));
+    return ret;
+}
+
+s32 route_to_path(int ax8, int ay8, int bx8, int by8, s32 *p_treert,
+  s32 treert_len, struct Path *p_path, int *p_len2)
+{
+#if 1
+    // Pushed through a register holding them: a "g" operand may be placed
+    // relative to the stack pointer, which each push moves.
+    int stkargs[4];
+    s32 ret;
+
+    stkargs[0] = (int)(intptr_t)p_treert;
+    stkargs[1] = (int)(intptr_t)treert_len;
+    stkargs[2] = (int)(intptr_t)p_path;
+    stkargs[3] = (int)(intptr_t)p_len2;
+
+    asm volatile (
+      "push 12(%5)\n"
+      "push 8(%5)\n"
+      "push 4(%5)\n"
+      "push 0(%5)\n"
+      "call ASM_route_to_path\n"
+        : "=r" (ret) : "a" (ax8), "d" (ay8), "b" (bx8), "c" (by8), "S" (stkargs)
+        : "cc", "memory");
+
+    return ret;
+#endif
+}
+
+void path_init8_unkn3(struct Path *p_path, int ax8, int ay8, int bx8, int by8, int a6)
+{
+#if 0
+    // Pushed through a register holding them: a "g" operand may be placed
+    // relative to the stack pointer, which each push moves.
+    int stkargs[2];
+
+    stkargs[0] = (int)(intptr_t)by8;
+    stkargs[1] = (int)(intptr_t)a6;
+
+    asm volatile (
+      "push 4(%4)\n"
+      "push 0(%4)\n"
+      "call ASM_path_init8_unkn3\n"
+        : : "a" (p_path), "d" (ax8), "b" (ay8), "c" (bx8), "S" (stkargs)
+        : "cc", "memory");
+    return;
+#endif
+    navi_onscreen_debug(0);
+
+    p_path->PathLength = 0;
+    p_path->ax8 = ax8;
+    p_path->ay8 = ay8;
+    p_path->by8 = by8;
+    p_path->bx8 = bx8;
+
+    tree_Ax8 = ax8;
+    tree_Ay8 = ay8;
+    tree_Bx8 = bx8;
+    tree_By8 = by8;
+    tree_routelen = -1;
+
+    tree_triA = triangle_findSE8(ax8, ay8);
+    if (tree_triA != -1) {
+        struct TrTriangle *p_tri;
+
+        p_tri = &triangulation[0].Triangles[tree_triA];
+        tree_altA = p_tri->solid;
+    } else {
+        tree_altA = 0;
+    }
+
+    tree_triB = triangle_findSE8(bx8, by8);
+    if (tree_triB != -1) {
+        struct TrTriangle *p_tri;
+
+        p_tri = &triangulation[0].Triangles[tree_triB];
+        tree_altB = p_tri->solid;
+    } else {
+        tree_altB = 0;
+    }
+
+    if ((tree_triA != -1) && (tree_triB != -1))
+    {
+        s32 len2;
+
+        tree_routelen = ma_triangle_route_4(tree_triA, tree_triB, tree_route);
+        if (tree_routelen != -1) {
+            p_path->PathLength = route_to_path(ax8, ay8, bx8, by8,
+              tree_route, tree_routelen, p_path, &len2);
+        }
+    }
 }
 
 int unused_func_115(int X1, int Z1, int X2, int Z2)
@@ -1000,19 +1119,22 @@ void init_collision_vects(void)
 
 void reset_things_col_vect_range(void)
 {
+    struct Thing *p_thing;
+    ThingIdx thing;
     ushort vl;
-    short thing;
+    short i;
     ushort count;
 
     thing = get_thing_same_type_head(TT_BUILDING, -1);
-    while (thing > 0)
+    for (i = 0; thing > 0; thing = p_thing->LinkSame, i++)
     {
-        struct Thing *p_thing;
-
+        if (i >= THINGS_LIMIT) {
+            LOGERR("Infinite loop in same type things list");
+            break;
+        }
         p_thing = &things[thing];
         p_thing->U.UObject.BuildStartVect = 0;
         p_thing->U.UObject.BuildNumbVect = 0;
-        thing = p_thing->LinkSame;
     }
 
     thing = 0;

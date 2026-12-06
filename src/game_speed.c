@@ -25,6 +25,7 @@
 #include "bfkeybd.h"
 #include "bfscreen.h"
 #include "bftime.h"
+#include "enginprops.h"
 #include "game.h"
 #include "game_options.h"
 #include "hwrender_glue.h"
@@ -35,9 +36,17 @@
 
 /******************************************************************************/
 
+GameTurn gameturn = 0;
+GameTurn prev_gameturn = 0;
+
+ulong turns_delta = 0;
+
 short frameskip = 0;
 
 GameTurn drawturn = 1;
+
+ulong curr_tick_time = 0;
+ulong prev_tick_time = 0;
 
 // Base simulation-tuning rate: all per-turn game values are authored against
 // this rate (16 turns/sec). It does NOT change when the display runs faster;
@@ -189,6 +198,17 @@ static TbBool sim_fast_mode(void)
 }
 
 /******************************************************************************/
+
+void render_clock_set_turn(ulong turn)
+{
+    render_anim_turn = (u32)turn << RENDER_ANIM_TURN_SHIFT;
+}
+
+void render_clock_next_frame(u32 anim_turn_incr)
+{
+    drawturn++;
+    render_anim_turn += anim_turn_incr;
+}
 
 void frameskip_clip(void)
 {
@@ -412,7 +432,7 @@ void draw_fps_counter(void)
         return;
     snprintf(msg, sizeof(msg), "FPS %d  TPS %d  ms avg %d worst %d  BT %.2f",
         fps_display_val, fps_logic_val, frame_avg_val, frame_worst_val, bullet_time);
-    draw_text(8, 8, msg, colour_lookup[ColLU_WHITE]);
+    draw_simple_text(8, 8, msg, colour_lookup[ColLU_WHITE]);
     {
         /* Report the most recent building whose Thing Y moved (hovering/animating
          * or collapsing) so we can identify the subtype to make dynamic. */
@@ -420,7 +440,7 @@ void draw_fps_counter(void)
         if (hwr_dbg_hover_sub >= 0) {
             snprintf(msg, sizeof(msg), "MOVING BLD SUB=%d ST=%d Y=%d",
                 hwr_dbg_hover_sub, hwr_dbg_hover_state, hwr_dbg_hover_y);
-            draw_text(8, 20, msg, colour_lookup[ColLU_WHITE]);
+            draw_simple_text(8, 20, msg, colour_lookup[ColLU_WHITE]);
         }
     }
 }

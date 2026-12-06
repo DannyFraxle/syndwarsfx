@@ -87,12 +87,12 @@ void print_mapel_collision_columns(void)
     {
         for (tile_z = 0; tile_z < MAP_TILE_HEIGHT; tile_z++)
         {
-            struct MyMapElement *p_mapel;
             struct ColColumn *p_ccol;
+            ushort ccol;
 
-            p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tile_z + tile_x];
-            if (p_mapel->ColumnHead == 0) continue;
-            p_ccol = &game_col_columns[p_mapel->ColumnHead];
+            ccol = get_mapel_col_column_head(tile_x, tile_z);
+            if (ccol == 0) continue;
+            p_ccol = &game_col_columns[ccol];
 
             LOGSYNC_F("%02d,%02d qbits %04x %04x %04x %04x", (int)tile_x, (int)tile_z,
               (int)p_ccol->QBits[0], (int)p_ccol->QBits[1],
@@ -241,6 +241,11 @@ void draw_triangulation_palette(ubyte *pal)
     }
 }
 
+/** Draw all pathfinding triangles, with colors marking passability.
+ *
+ * This debug drawing is typically used to save image file, not to draw
+ * on real screen. It changes screen buffer directly, without drawlists.
+ */
 void draw_triangulation_debug(int beg_x, int beg_y, int cor_shl)
 {
     int tri;
@@ -294,7 +299,6 @@ void draw_triangulation_debug(int beg_x, int beg_y, int cor_shl)
             if (iflg & 0x40) y2++;
         }
         lbDisplay.DrawFlags = 0;
-        //LbDrawTriangle(x0, y0, x2, y2, x1, y1, col); // this function is buggy for some coords
 
         col = (p_tri->enter & 0x01) ? 192 : 15;
         LbDrawLine(x0, y0, x1, y1, col);

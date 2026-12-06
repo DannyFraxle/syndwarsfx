@@ -4,7 +4,6 @@ bindir = $(prefix)/$(PACKAGE)
 MKW = $(PYTHON) $(top_srcdir)/util/mkwrappers
 
 syndwarsfx3d_SOURCES = \
-	bflib_snd_mss_s.sx \
 	bflib_vidraw.c \
 	bflib_vidraw.h \
 	bflib_vidraw_s.sx \
@@ -31,11 +30,11 @@ syndwarsfx3d_SOURCES = \
 	../bfsmacklib/src/smack2ail.c \
 	../bfsmacklib/src/smailfile.c \
 	../bfsmacklib/src/bfsmacklib_s.sx \
-	linksmk.h \
-	linksmk.c \
 	config.h \
 	bmbang.c \
 	bmbang.h \
+	bmcrater.c \
+	bmcrater.h \
 	bat_s.sx \
 	bat.c \
 	bat.h \
@@ -49,6 +48,8 @@ syndwarsfx3d_SOURCES = \
 	command.h \
 	cybmod.c \
 	cybmod.h \
+	devcreds.c \
+	devcreds.h \
 	display.c \
 	display.h \
 	hwrender_glue.c \
@@ -65,8 +66,6 @@ syndwarsfx3d_SOURCES = \
 	engindrwlstm_wrp.h \
 	engindrwlstx_tng.c \
 	engindrwlstx_tng.h \
-	engintext.c \
-	engintext.h \
 	feappbar.c \
 	feappbar.h \
 	febrief.c \
@@ -101,6 +100,8 @@ syndwarsfx3d_SOURCES = \
 	festorage.h \
 	feworld.c \
 	feworld.h \
+	fmvplay.c \
+	fmvplay.h \
 	guiboxes.c \
 	guiboxes.h \
 	guigraph.c \
@@ -165,6 +166,8 @@ syndwarsfx3d_SOURCES = \
 	pepgroup.h \
 	player.c \
 	player.h \
+	plyr_net.c \
+	plyr_net.h \
 	plyr_packet.c \
 	plyr_packet.h \
 	plyr_usrinp.c \
@@ -203,7 +206,6 @@ syndwarsfx3d_SOURCES = \
 	thing_fire.h \
 	thing_fire_s.sx \
 	thing_debug.c \
-	thing_debug_s.sx \
 	thing_onface.h \
 	thing_onface.c \
 	thing_ovmous.h \

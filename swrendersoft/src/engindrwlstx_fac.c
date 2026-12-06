@@ -38,7 +38,6 @@
 #include "render_gpoly.h"
 #include "privrdlog.h"
 /******************************************************************************/
-#define SINGLE_TEXTURE_DIM 32
 
 const sbyte byte_153014[] = {
   1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -72,6 +71,49 @@ TbPixel face_transp_tinted_surface_col = 0;
 TbPixel face_transp_tinted_line_col = 0;
 
 /******************************************************************************/
+
+void drawexec_face_tri(struct PolyPoint *point_a,
+  struct PolyPoint *point_b, struct PolyPoint *point_c, ushort gflags)
+{
+    draw_trigpoly(point_a, point_b, point_c);
+
+    if ((gflags & FGFlg_TwoSided) != 0) {
+        draw_trigpoly(point_a, point_c, point_b);
+    }
+    stat_drawexec_faces++;
+}
+
+void drawexec_floor_quad(struct PolyPoint *point_a,
+  struct PolyPoint *point_b, struct PolyPoint *point_c,
+  struct PolyPoint *point_d)
+{
+    draw_trigpoly(point_a, point_b, point_c);
+    stat_drawexec_faces++;
+
+    draw_trigpoly(point_c, point_b, point_d);
+    stat_drawexec_faces++;
+}
+
+void drawexec_floor_quad_facing_up(struct PolyPoint *point_a,
+  struct PolyPoint *point_b, struct PolyPoint *point_c,
+  struct PolyPoint *point_d)
+{
+    int dist;
+
+    dist = (point_c->Y - point_b->Y) * (point_b->X - point_a->X)
+       - (point_c->X - point_b->X) * (point_b->Y - point_a->Y);
+    if (dist > 0) {
+        draw_trigpoly(point_a, point_b, point_c);
+    }
+    stat_drawexec_faces++;
+
+    dist = (point_b->X - point_c->X) * (point_d->Y - point_b->Y)
+       - (point_b->Y - point_c->Y) * (point_d->X - point_b->X);
+    if (dist > 0) {
+        draw_trigpoly(point_c, point_b, point_d);
+    }
+    stat_drawexec_faces++;
+}
 
 void set_floor_texture_uv(ushort sftex, struct PolyPoint *p_pt1, struct PolyPoint *p_pt2,
   struct PolyPoint *p_pt3, struct PolyPoint *p_pt4, ubyte gflags)
@@ -131,6 +173,94 @@ void set_face_texture_uv(ushort stex, struct PolyPoint *p_pt1,
     p_pt3->V = p_stex->TMapY3 << 16;
 }
 
+static void polypoint_uv_set_txtr_ubeg_vbeg(struct PolyPoint *p_pt,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    p_pt->U = (SINGLE_TEXTURE_DIM * (txUa_n)) << 16;
+    p_pt->V = (SINGLE_TEXTURE_DIM * (txVb_n)) << 16;
+}
+
+static void polypoint_uv_set_txtr_ubeg_vend(struct PolyPoint *p_pt,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    p_pt->U = (SINGLE_TEXTURE_DIM * (txUa_n)) << 16;
+    p_pt->V = (SINGLE_TEXTURE_DIM * (txVb_n + 1) - 1) << 16;
+}
+
+static void polypoint_uv_set_txtr_uend_vbeg(struct PolyPoint *p_pt,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    p_pt->U = (SINGLE_TEXTURE_DIM * (txUa_n + 1) - 1) << 16;
+    p_pt->V = (SINGLE_TEXTURE_DIM * (txVb_n)) << 16;
+}
+
+static void polypoint_uv_set_txtr_uend_vend(struct PolyPoint *p_pt,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    p_pt->U = (SINGLE_TEXTURE_DIM * (txUa_n + 1) - 1) << 16;
+    p_pt->V = (SINGLE_TEXTURE_DIM * (txVb_n + 1) - 1) << 16;
+}
+
+static void set_polypoints_uv_txtr_rotA(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vend(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vbeg(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vend(p_pt4, txUa_n, txVb_n);
+}
+
+static void set_polypoints_uv_txtr_rotB(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_uend_vbeg(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vend(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vend(p_pt4, txUa_n, txVb_n);
+}
+
+static void set_polypoints_uv_txtr_rotC(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_ubeg_vend(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vend(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vbeg(p_pt4, txUa_n, txVb_n);
+}
+
+static void set_polypoints_uv_txtr_rotD(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_uend_vend(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vbeg(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vend(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt4, txUa_n, txVb_n);
+}
+
+static void set_polypoints_uv_txtr_rotE(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_ubeg_vend(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vend(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vbeg(p_pt4, txUa_n, txVb_n);
+}
+
+static void set_polypoints_uv_txtr_rotF(struct PolyPoint *p_pt1,
+  struct PolyPoint *p_pt2, struct PolyPoint *p_pt3, struct PolyPoint *p_pt4,
+  ubyte txUa_n, ubyte txVb_n)
+{
+    polypoint_uv_set_txtr_uend_vbeg(p_pt1, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vbeg(p_pt2, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_uend_vend(p_pt3, txUa_n, txVb_n);
+    polypoint_uv_set_txtr_ubeg_vend(p_pt4, txUa_n, txVb_n);
+}
+
 /** Sets UV coordinates for damaged ground, given index with neighbors definitions.
  */
 void set_floor_texture_uv_damaged_ground(struct PolyPoint *p_pt1,
@@ -141,129 +271,56 @@ void set_floor_texture_uv_damaged_ground(struct PolyPoint *p_pt1,
     switch (neighbrs)
     {
     case 1:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotA(p_pt1, p_pt2, p_pt3, p_pt4, 5, 2);
         break;
     case 2:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotB(p_pt1, p_pt2, p_pt3, p_pt4, 4, 2);
         break;
     case 3:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotB(p_pt1, p_pt2, p_pt3, p_pt4, 6, 2);
         break;
     case 4:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotC(p_pt1, p_pt2, p_pt3, p_pt4, 5, 2);
         break;
     case 5:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotD(p_pt1, p_pt2, p_pt3, p_pt4, 4, 2);
         break;
     case 6:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotD(p_pt1, p_pt2, p_pt3, p_pt4, 6, 2);
         break;
     case 7:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotD(p_pt1, p_pt2, p_pt3, p_pt4, 5, 2);
         break;
     case 8:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotE(p_pt1, p_pt2, p_pt3, p_pt4, 4, 2);
         break;
     case 9:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 2) << 16;
+        set_polypoints_uv_txtr_rotE(p_pt1, p_pt2, p_pt3, p_pt4, 6, 2);
         break;
     case 10:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 6 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 5) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotF(p_pt1, p_pt2, p_pt3, p_pt4, 5, 2);
         break;
     case 11:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 4) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 5 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotA(p_pt1, p_pt2, p_pt3, p_pt4, 4, 2);
         break;
     case 12:
-        p_pt1->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt1->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt2->U = (SINGLE_TEXTURE_DIM * 6) << 16;
-        p_pt2->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
-        p_pt3->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt3->V = (SINGLE_TEXTURE_DIM * 2) << 16;
-        p_pt4->U = (SINGLE_TEXTURE_DIM * 7 - 1) << 16;
-        p_pt4->V = (SINGLE_TEXTURE_DIM * 3 - 1) << 16;
+        set_polypoints_uv_txtr_rotA(p_pt1, p_pt2, p_pt3, p_pt4, 6, 2);
         break;
     }
 }
 
-int calculate_enginepoint_shade3(struct PolyPoint *p_pt1,
+static uint calculate_enginepoint_shade(short ambient, ushort first_light)
+{
+    uint shade;
+
+    shade = ambient << 7;
+    shade += cummulate_shade_from_quick_lights(first_light);
+    if (shade > 0x7E00)
+        shade = 0x7F00;
+    return shade << 7;
+}
+
+static uint recalculate_enginepoint_shade_nuclear3(struct PolyPoint *p_pt1,
   struct SingleObjectFace3 *p_face, ushort pt2)
 {
     struct SinglePoint *p_pt2;
@@ -290,7 +347,7 @@ int calculate_enginepoint_shade3(struct PolyPoint *p_pt1,
     return p_pt1->S;
 }
 
-int calculate_enginepoint_shade4(struct PolyPoint *p_pt1,
+static uint recalculate_enginepoint_shade_nuclear4(struct PolyPoint *p_pt1,
   struct SingleObjectFace4 *p_face4, ushort pt2)
 {
     struct SinglePoint *p_pt2;
@@ -437,16 +494,17 @@ void draw_object_face4g_textrd(ushort face4)
     p_face4 = &game_object_faces4[face4];
     vec_colour = p_face4->ExCol;
     vec_mode = p_face4->Flags;
+
     if (p_face4->Texture != 0)
     {
         if ((p_face4->GFlags & (FGFlg_Unkn40|FGFlg_Unkn02)) != 0) {
             uint frame;
-            frame = render_anim_turn + 4 * p_face4->Object;
+            frame = (render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + 4 * p_face4->Object;
             if ((frame & 0x0F) <= 7) {
-                vec_mode = 2;
+                vec_mode = RendVec_mode02;
             } else {
                 vec_colour = 0;
-                vec_mode = 0;
+                vec_mode = RendVec_mode00;
             }
         }
         if ((p_face4->GFlags & FGFlg_Unkn20) != 0) {
@@ -550,18 +608,7 @@ void draw_object_face4g_textrd(ushort face4)
         }
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face4->GFlags);
 
     if (p_face4->Texture != 0)
     {
@@ -574,18 +621,7 @@ void draw_object_face4g_textrd(ushort face4)
         }
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point2);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point2, &point3);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point4, &point3, &point2, p_face4->GFlags);
 }
 
 /**
@@ -602,7 +638,7 @@ void draw_object_face3_reflect(ushort face3)
 
     p_face = &game_object_faces3[face3];
     vec_colour = p_face->ExCol;
-    vec_mode = 27;
+    vec_mode = RendVecGP_mode27;
     set_floor_texture_uv_shade3(face3, &point1, &point3, &point2);
 
     {
@@ -633,18 +669,7 @@ void draw_object_face3_reflect(ushort face3)
         point3.Y = p_scrpoint->Y + dword_176D04;
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face->GFlags);
 }
 
 /**
@@ -702,36 +727,13 @@ void draw_object_face4_reflect(ushort face4)
         point4.Y = p_scrpoint->Y + dword_176D04;
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
-
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point2);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point2, &point3);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face4->GFlags);
+    drawexec_face_tri(&point4, &point3, &point2, p_face4->GFlags);
 }
 
 void draw_ex_face(ushort exface)
 {
-    struct ExplodeFace3 *p_exface;
+    struct ExplodeFace *p_exface;
     struct PolyPoint point2;
     struct PolyPoint point3;
     struct PolyPoint point1;
@@ -762,14 +764,7 @@ void draw_ex_face(ushort exface)
       point2.Y = p_scrpoint[2].Y;
       point2.S = 0x100000;
 
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point1, &point2, &point3);
-
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point3, &point2, &point1);
-      stat_drawexec_faces++;
+      drawexec_face_tri(&point1, &point2, &point3, FGFlg_TwoSided);
       break;
     case 2:
     case 4:
@@ -793,23 +788,8 @@ void draw_ex_face(ushort exface)
       point4.Y = p_scrpoint[3].Y;
       point4.S = 0x100000;
 
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point1, &point2, &point3);
-
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point3, &point2, &point1);
-      stat_drawexec_faces++;
-
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point2, &point3, &point4);
-
-      if (vec_mode == 2)
-          vec_mode = 27;
-      draw_trigpoly(&point4, &point3, &point2);
-      stat_drawexec_faces++;
+      drawexec_face_tri(&point1, &point2, &point3, FGFlg_TwoSided);
+      drawexec_face_tri(&point2, &point3, &point4, FGFlg_TwoSided);
       break;
     default:
       break;
@@ -837,7 +817,7 @@ void draw_object_face3g_textrd(ushort face3)
     {
         if ((p_face->GFlags & FGFlg_Unkn40) != 0) {
             uint frame;
-            frame = render_anim_turn + p_face->Object;
+            frame = (render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + p_face->Object;
             if ((frame & 0x1F) > 0x10)
                 vec_mode = 5;
         }
@@ -919,18 +899,7 @@ void draw_object_face3g_textrd(ushort face3)
         }
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face->GFlags);
 }
 
 void draw_object_face4d_textrd_dk(ushort face4)
@@ -966,15 +935,9 @@ void draw_object_face4d_textrd_dk(ushort face4)
     }
     else
     {
-        uint shade;
-
-        shade = p_face4->Shade0 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face4->Light0);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point1.S = shade << 7;
+        point1.S = calculate_enginepoint_shade(p_face4->Shade0, p_face4->Light0);
     }
-    point1.S = calculate_enginepoint_shade4(&point1, p_face4, 0);
+    point1.S = recalculate_enginepoint_shade_nuclear4(&point1, p_face4, 0);
 
     {
         struct SinglePoint *p_point;
@@ -991,15 +954,9 @@ void draw_object_face4d_textrd_dk(ushort face4)
     }
     else
     {
-        uint shade;
-
-        shade = p_face4->Shade2 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face4->Light2);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point2.S = shade << 7;
+        point2.S = calculate_enginepoint_shade(p_face4->Shade2, p_face4->Light2);
     }
-    point2.S = calculate_enginepoint_shade4(&point2, p_face4, 2);
+    point2.S = recalculate_enginepoint_shade_nuclear4(&point2, p_face4, 2);
 
     {
         struct SinglePoint *p_point;
@@ -1016,15 +973,9 @@ void draw_object_face4d_textrd_dk(ushort face4)
     }
     else
     {
-        uint shade;
-
-        shade = p_face4->Shade1 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face4->Light1);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point3.S = shade << 7;
+        point3.S = calculate_enginepoint_shade(p_face4->Shade1, p_face4->Light1);
     }
-    point3.S = calculate_enginepoint_shade4(&point2, p_face4, 1); //TODO why point2? is that a coding mistake?
+    point3.S = recalculate_enginepoint_shade_nuclear4(&point2, p_face4, 1); //TODO why point2? is that a coding mistake?
 
     {
         struct SinglePoint *p_point;
@@ -1041,15 +992,9 @@ void draw_object_face4d_textrd_dk(ushort face4)
     }
     else
     {
-        uint shade;
-
-        shade = p_face4->Shade3 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face4->Light3);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point4.S = shade << 7;
+        point4.S = calculate_enginepoint_shade(p_face4->Shade3, p_face4->Light3);
     }
-    point4.S = calculate_enginepoint_shade4(&point4, p_face4, 3);
+    point4.S = recalculate_enginepoint_shade_nuclear4(&point4, p_face4, 3);
 
     if (!engine_render_lights)
     {
@@ -1059,18 +1004,7 @@ void draw_object_face4d_textrd_dk(ushort face4)
         point4.S = 0x200000;
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face4->GFlags);
 
     if (p_face4->Texture != 0)
     {
@@ -1078,18 +1012,7 @@ void draw_object_face4d_textrd_dk(ushort face4)
           &point2, &point4, 0);
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point2);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point2, &point3);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point4, &point3, &point2, p_face4->GFlags);
 }
 
 void draw_floor_tile1a(ushort tl)
@@ -1099,7 +1022,6 @@ void draw_floor_tile1a(ushort tl)
     struct PolyPoint point1;
     struct PolyPoint point2;
     struct PolyPoint point4;
-    int dist;
 
     p_floortl = &game_floor_tiles[tl];
     vec_colour = p_floortl->Col;
@@ -1136,37 +1058,15 @@ void draw_floor_tile1a(ushort tl)
         vec_colour = point3.S >> 16;
     }
 
-    dist = (point3.Y - point2.Y) * (point2.X - point1.X)
-       - (point3.X - point2.X) * (point2.Y - point1.Y);
-    if (dist > 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    stat_drawexec_faces++;
-
-    dist = (point2.X - point3.X) * (point4.Y - point2.Y)
-       - (point2.Y - point3.Y) * (point4.X - point2.X);
-    if (dist > 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point3, &point2, &point4);
-    }
-    stat_drawexec_faces++;
+    drawexec_floor_quad_facing_up(&point1, &point2, &point3, &point4);
 
     // damage overlays
-    if ((p_floortl->Page > 0) && (p_floortl->Page <= 12))
+    if ((p_floortl->TearAround > 0) && (p_floortl->TearAround <= 12))
     {
         vec_mode = 6;
-        set_floor_texture_uv_damaged_ground(&point1, &point2, &point3, &point4, p_floortl->Page);
-        draw_trigpoly(&point1, &point2, &point3);
-        stat_drawexec_faces++;
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point3, &point2, &point4);
-        stat_drawexec_faces++;
+        set_floor_texture_uv_damaged_ground(&point1, &point2, &point3, &point4, p_floortl->TearAround);
+
+        drawexec_floor_quad(&point1, &point2, &point3, &point4);
     }
 }
 
@@ -1177,7 +1077,6 @@ void draw_floor_tile1b(ushort tl)
     struct PolyPoint point1;
     struct PolyPoint point4;
     struct PolyPoint point3;
-    int dist;
 
     p_floortl = &game_floor_tiles[tl];
     vec_colour = p_floortl->Col;
@@ -1214,49 +1113,15 @@ void draw_floor_tile1b(ushort tl)
         vec_colour = point3.S << 16;
     }
 
-    dist = (point2.X - point1.X) * (point4.Y - point2.Y)
-       - (point2.Y - point1.Y) * (point4.X - point2.X);
-    if (dist > 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point4);
-    }
-    stat_drawexec_faces++;
-
-    dist = (point3.X - point4.X) * (point1.Y - point3.Y)
-       - (point3.Y - point4.Y) * (point1.X - point3.X);
-    if (dist > 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point1);
-    }
-    stat_drawexec_faces++;
+    drawexec_floor_quad_facing_up(&point2, &point4, &point1, &point3);
 
     // damage overlays
-    if ((p_floortl->Page > 0) && (p_floortl->Page <= 12))
+    if ((p_floortl->TearAround > 0) && (p_floortl->TearAround <= 12))
     {
         vec_mode = 6;
-        set_floor_texture_uv_damaged_ground(&point1, &point2, &point3, &point4, p_floortl->Page);
-        draw_trigpoly(&point1, &point2, &point4);
-        stat_drawexec_faces++;
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point1);
-        stat_drawexec_faces++;
-    }
-    //TODO why the second time using the same page?
-    if ((p_floortl->Page > 0) && (p_floortl->Page <= 12))
-    {
-        vec_mode = 6;
-        set_floor_texture_uv_damaged_ground(&point1, &point2, &point3, &point4, p_floortl->Page);
-        draw_trigpoly(&point1, &point2, &point4);
-        stat_drawexec_faces++;
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point1);
-        stat_drawexec_faces++;
+        set_floor_texture_uv_damaged_ground(&point1, &point2, &point3, &point4, p_floortl->TearAround);
+
+        drawexec_floor_quad(&point2, &point4, &point1, &point3);
     }
 }
 
@@ -1312,37 +1177,14 @@ void draw_special_object_face4(ushort face4)
         point4.S = p_face4->Shade3 << 15;
     }
 
-    if ((p_face4->Flags == 10) || (p_face4->Flags == 9))
+    if ((p_face4->Flags == RendVec_mode10) || (p_face4->Flags == RendVec_mode09))
     {
         set_floor_texture_uv(p_face4->Texture, &point2, &point1, &point3,
           &point4, p_face4->GFlags);
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point3, &point2, &point1);
-    }
-    stat_drawexec_faces++;
-
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point4);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point1);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face4->GFlags);
+    drawexec_face_tri(&point1, &point3, &point4, p_face4->GFlags);
 }
 
 /**
@@ -1408,15 +1250,10 @@ void draw_object_face4_pole(ushort face4)
         point4.S = 0x200000;
     }
 
-    if (vec_mode == 2)
-        vec_mode = 27;
-    draw_trigpoly(&point1, &point2, &point3);
-    stat_drawexec_faces++;
-
-    if (vec_mode == 2)
-        vec_mode = 27;
-    draw_trigpoly(&point4, &point1, &point3);
-    stat_drawexec_faces++;
+    // No need for TwoSided as the points are
+    // in correct order to make face visible
+    drawexec_face_tri(&point1, &point2, &point3, 0);
+    drawexec_face_tri(&point4, &point1, &point3, 0);
 }
 
 /**
@@ -1439,7 +1276,7 @@ void draw_object_face3d_textrd(ushort face3)
     {
         if ((p_face->GFlags & FGFlg_Unkn40) != 0) {
             uint frame;
-            frame = render_anim_turn + p_face->Object;
+            frame = (render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + p_face->Object;
             if ((frame & 0x1FF) > 0x100 && !byte_153014[frame & 0x3F])
                 vec_mode = 5;
         }
@@ -1461,13 +1298,7 @@ void draw_object_face3d_textrd(ushort face3)
     }
     else
     {
-        uint shade;
-
-        shade = p_face->Shade0 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face->Light0);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point1.S = shade << 7;
+        point1.S = calculate_enginepoint_shade(p_face->Shade0, p_face->Light0);
     }
 
     {
@@ -1492,13 +1323,7 @@ void draw_object_face3d_textrd(ushort face3)
         }
         else
         {
-            uint shade;
-
-            shade = p_face->Shade2 << 7;
-            shade += cummulate_shade_from_quick_lights(p_face->Light2);
-            if (shade > 0x7E00)
-                shade = 0x7F00;
-            point2.S = shade << 7;
+            point2.S = calculate_enginepoint_shade(p_face->Shade2, p_face->Light2);
         }
 
         {
@@ -1516,13 +1341,7 @@ void draw_object_face3d_textrd(ushort face3)
         }
         else
         {
-            uint shade;
-
-            shade = p_face->Shade1 << 7;
-            shade += cummulate_shade_from_quick_lights(p_face->Light1);
-            if (shade > 0x7E00)
-                shade = 0x7F00;
-            point3.S = shade << 7;
+            point3.S = calculate_enginepoint_shade(p_face->Shade1, p_face->Light1);
         }
     }
 
@@ -1548,6 +1367,7 @@ void draw_object_face3d_textrd(ushort face3)
         vec_mode = 0;
         vec_colour = pixmap.fade_table[256 * (point3.S >> 16) + colour_lookup[ColLU_RED]];
         draw_trigpoly(&point1, &point2, &point3);
+
         vec_colour = colour_lookup[ColLU_GREEN];
         if ((render_faces_flags & RendFacF_Perspectv3SkipWireframe) == 0)
         {
@@ -1559,16 +1379,7 @@ void draw_object_face3d_textrd(ushort face3)
     }
     else
     {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-        if ((p_face->GFlags & FGFlg_Unkn01) != 0)
-        {
-            if (vec_mode == 2)
-                vec_mode = 27;
-            draw_trigpoly(&point1, &point3, &point2);
-        }
-        stat_drawexec_faces++;
+        drawexec_face_tri(&point1, &point2, &point3, p_face->GFlags);
     }
 
     if ((p_face->GFlags & FGFlg_Unkn04) != 0)
@@ -1594,11 +1405,12 @@ void draw_object_face4d_textrd(ushort face4)
     p_face4 = &game_object_faces4[face4];
     vec_colour = p_face4->ExCol;
     vec_mode = p_face4->Flags;
+
     if (p_face4->Texture != 0)
     {
         if ((p_face4->GFlags & FGFlg_Unkn40) != 0) {
             uint frame;
-            frame = render_anim_turn + p_face4->Object;
+            frame = (render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + p_face4->Object;
             if ((frame & 0x1FF) > 0x100 && !byte_153014[frame & 0x3F])
                 vec_mode = 5;
         }
@@ -1626,13 +1438,7 @@ void draw_object_face4d_textrd(ushort face4)
     }
     else
     {
-        ushort shade;
-
-        shade = p_face4->Shade0 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face4->Light0);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point1.S = shade << 7;
+        point1.S = calculate_enginepoint_shade(p_face4->Shade0, p_face4->Light0);
     }
 
     {
@@ -1657,13 +1463,7 @@ void draw_object_face4d_textrd(ushort face4)
         }
         else
         {
-            ushort shade;
-
-            shade = p_face4->Shade2 << 7;
-            shade += cummulate_shade_from_quick_lights(p_face4->Light2);
-            if (shade > 0x7E00)
-                shade = 0x7F00;
-            point2.S = shade << 7;
+            point2.S = calculate_enginepoint_shade(p_face4->Shade2, p_face4->Light2);
         }
 
         if (vec_mode == 2)
@@ -1672,13 +1472,7 @@ void draw_object_face4d_textrd(ushort face4)
         }
         else
         {
-            ushort shade;
-
-            shade = p_face4->Shade1 << 7;
-            shade += cummulate_shade_from_quick_lights(p_face4->Light1);
-            if (shade > 0x7E00)
-                shade = 0x7F00;
-            point3.S = shade << 7;
+            point3.S = calculate_enginepoint_shade(p_face4->Shade1, p_face4->Light1);
         }
 
         if (vec_mode == 2)
@@ -1687,13 +1481,7 @@ void draw_object_face4d_textrd(ushort face4)
         }
         else
         {
-            ushort shade;
-
-            shade = p_face4->Shade3 << 7;
-            shade += cummulate_shade_from_quick_lights(p_face4->Light3);
-            if (shade > 0x7E00)
-                shade = 0x7F00;
-            point4.S = shade << 7;
+            point4.S = calculate_enginepoint_shade(p_face4->Shade3, p_face4->Light3);
         }
     }
 
@@ -1724,18 +1512,7 @@ void draw_object_face4d_textrd(ushort face4)
         point4.S = 0x200000;
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point1, &point2, &point3, p_face4->GFlags);
 
     if ((p_face4->GFlags & FGFlg_Unkn04) != 0)
     {
@@ -1753,18 +1530,7 @@ void draw_object_face4d_textrd(ushort face4)
         }
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point2);
-    }
-    if ((p_face4->GFlags & FGFlg_Unkn01) != 0)
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point2, &point3);
-    }
-    stat_drawexec_faces++;
+    drawexec_face_tri(&point4, &point3, &point2, p_face4->GFlags);
 
     if ((p_face4->GFlags & FGFlg_Unkn04) != 0)
     {
@@ -1810,15 +1576,9 @@ void draw_object_face3d_textrd_dk(ushort face3)
     }
     else
     {
-        uint shade;
-
-        shade = p_face->Shade0 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face->Light0);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point1.S = shade << 7;
+        point1.S = calculate_enginepoint_shade(p_face->Shade0, p_face->Light0);
     }
-    point1.S = calculate_enginepoint_shade3(&point1, p_face, 0);
+    point1.S = recalculate_enginepoint_shade_nuclear3(&point1, p_face, 0);
 
     {
         struct SinglePoint *p_point;
@@ -1835,15 +1595,9 @@ void draw_object_face3d_textrd_dk(ushort face3)
     }
     else
     {
-        uint shade;
-
-        shade = p_face->Shade2 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face->Light2);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point2.S = shade << 7;
+        point2.S = calculate_enginepoint_shade(p_face->Shade2, p_face->Light2);
     }
-    point2.S = calculate_enginepoint_shade3(&point2, p_face, 2);
+    point2.S = recalculate_enginepoint_shade_nuclear3(&point2, p_face, 2);
 
     {
         struct SinglePoint *p_point;
@@ -1860,15 +1614,9 @@ void draw_object_face3d_textrd_dk(ushort face3)
     }
     else
     {
-        uint shade;
-
-        shade = p_face->Shade1 << 7;
-        shade += cummulate_shade_from_quick_lights(p_face->Light1);
-        if (shade > 0x7E00)
-            shade = 0x7F00;
-        point3.S = shade << 7;
+        point3.S = calculate_enginepoint_shade(p_face->Shade1, p_face->Light1);
     }
-    point3.S = calculate_enginepoint_shade3(&point3, p_face, 1);
+    point3.S = recalculate_enginepoint_shade_nuclear3(&point3, p_face, 1);
 
     if (!engine_render_lights)
     {
@@ -1890,16 +1638,7 @@ void draw_object_face3d_textrd_dk(ushort face3)
     }
     else
     {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-        if ((p_face->GFlags & FGFlg_Unkn01) != 0)
-        {
-            if (vec_mode == 2)
-                vec_mode = 27;
-            draw_trigpoly(&point1, &point3, &point2);
-        }
-        stat_drawexec_faces++;
+        drawexec_face_tri(&point1, &point2, &point3, p_face->GFlags);
     }
 }
 
@@ -1947,7 +1686,8 @@ void draw_object_face3_tran_tint(ushort face)
 
     vec_colour = face_transp_tinted_surface_col;
     vec_mode = 15;
-    draw_trigpoly(&point1, &point2, &point3);
+    // TwoSided faces not honored in this mode
+    drawexec_face_tri(&point1, &point2, &point3, 0);
 
     if ((p_face->GFlags & FGFlg_Unkn04) != 0)
     {
@@ -2004,17 +1744,9 @@ void draw_object_face4_tran_tint(ushort face4)
         point4.Y = p_scrpoint->Y + dword_176D04;
     }
 
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point4, &point3, &point2);
-    }
+    // TwoSided faces not honored in this mode
+    drawexec_face_tri(&point1, &point2, &point3, 0);
+    drawexec_face_tri(&point4, &point3, &point2, 0);
 
     vec_colour = face_transp_tinted_line_col;
 
@@ -2073,18 +1805,11 @@ void draw_shrapnel(ushort shrap)
 
     // Draw in both directions, so that rotating face would not disappear
     vec_mode = 0;
-    vec_colour = colour_lookup[8];
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point2, &point3);
-    }
-    vec_colour = colour_lookup[9];
-    {
-        if (vec_mode == 2)
-            vec_mode = 27;
-        draw_trigpoly(&point1, &point3, &point2);
-    }
+    vec_colour = colour_lookup[ColLU_GREYLT];
+    draw_trigpoly(&point1, &point2, &point3);
+
+    vec_colour = colour_lookup[ColLU_GREYMD];
+    draw_trigpoly(&point1, &point3, &point2);
 }
 
 /******************************************************************************/

@@ -21,13 +21,16 @@
 
 #include "bfbox.h"
 #include "bfgentab.h"
+#include "bfline.h"
 #include "bfsprite.h"
 #include "insspr.h"
 #include <stdlib.h>
 
 #include "engincam.h"
 #include "engincolour.h"
+#include "enginsngobjs.h"
 #include "engintrns.h"
+#include "huddrwlstm.h"
 
 #include "bigmap.h"
 #include "engindrwlstm_wrp.h"
@@ -37,14 +40,13 @@
 #include "game.h"
 #include "mouse.h"
 #include "player.h"
+#include "sound.h"
 #include "thing.h"
+#include "vehicle.h"
 #include "weapon.h"
 #include "swlog.h"
 #include "hwrender_glue.h"
 /******************************************************************************/
-
-TbBool hud_show_target_health = false;
-
 /* FX3D: target boxes recorded here (screen centre + half-extent + which bracket
  * set) so the hardware renderer draws them as a translucent box tile (the actual
  * bracket sprites pre-composited) blended over the 3D scene. variant 0 = person,
@@ -75,15 +77,97 @@ static void hwr_record_tgt_box(short cx, short cy, short half, unsigned char var
     }
 }
 
-extern s32 target_old_frameno; // = 0
+/* FX3D: project a map-coord anchor to the screen and record its target box. */
+static void hwr_record_tgt_box_at(int cor_x, int cor_y_m8, int cor_z,
+    int half, unsigned char variant)
+{
+    struct EnginePoint ep;
+
+    ep.X3d = cor_x - engn_xc;
+    ep.Y3d = cor_y_m8; // 8 * engn_yc is subtracted within transform_point()
+    ep.Z3d = cor_z - engn_zc;
+    ep.Flags = 0;
+    transform_point(&ep);
+    hwr_record_tgt_box(ep.pp.X, ep.pp.Y, (short)half, variant,
+      (float)cor_x, (float)cor_y_m8, (float)cor_z);
+}
+
+static const ushort target_person_frame_elements_sprno[] = { 78, 79, 81, 80 };
+struct TbSprite *target_person_frame_elements_spr[5];
+
+static const ushort target_vehicle_frame_elements_sprno[] = { 84, 85, 87, 86 };
+struct TbSprite *target_vehicle_frame_elements_spr[5];
+
+TbBool hud_show_target_health = false;
+
+s32 target_old_frameno = 0;
+
+short goto_point_frame_no = 0;
+short goto_point_frame_count = 0;
 
 /******************************************************************************/
 
 void show_goto_point(u32 flag)
 {
-    asm volatile ("call ASM_show_goto_point\n"
-        : : "a" (flag));
-    return;
+    ushort frame_count;
+    short frm;
+    struct Thing *p_thing;
+    short face;
+    ThingIdx dcthing;
+
+    if (flag & 0xff)
+    {
+        goto_point_frame_count = 0;
+        goto_point_frame_no = nstart_ani[926];
+        return;
+    }
+    frm = goto_point_frame_no;
+    if (frm == 0) {
+        return;
+    }
+    frame_count = goto_point_frame_count++;
+    if (frame_count > 5)
+        goto_point_frame_no = 0;
+    else
+        goto_point_frame_no = frame[goto_point_frame_no].Next;
+
+    dcthing = players[local_player_no].DirectControl[mouser];
+    p_thing = &things[dcthing];
+    if ((((p_thing->Flag & TngF_InVehicle) != 0) || (p_thing->State == PerSt_GOTO_POINT)) &&
+      ((p_thing->Flag2 & TgF2_Unkn0040) == 0))
+    {
+        int height;
+        int cor_x, cor_y, cor_z;
+        TbPixel colour;
+
+        if (goto_point_frame_count == 1)
+            play_sample_using_heap(0, 92, 127, 64, 100, 0, 3u);
+
+        colour = 0;
+        cor_x = p_thing->U.UPerson.GotoX;
+        cor_z = p_thing->U.UPerson.GotoZ;
+        face = players[local_player_no].GotoFace;
+        if (face != 0)
+        {
+            int prc_x, prc_z;
+
+            prc_x = MAPCOORD_TO_PRCCOORD(cor_x,0);
+            prc_z = MAPCOORD_TO_PRCCOORD(cor_z,0);
+            if (face <= 0)
+                height = get_height_on_face_quad(prc_x, prc_z, -face);
+            else
+                height = get_height_on_face(prc_x, prc_z, face);
+        }
+        else
+        {
+            height = alt_at_point(cor_x, cor_z);
+        }
+
+        cor_y = PRCCOORD_TO_MAPCOORD(height);
+        if ((p_thing->Flag2 & TgF2_Unkn00080000) != 0)
+            colour = 48;
+        enlist_hud_draw_mapcoord_frame_one_colour(cor_x, cor_y, cor_z, frm, 0, colour);
+    }
 }
 
 void draw_hud_target_mouse(ThingIdx dcthing)
@@ -166,180 +250,155 @@ void init_draw_target(void)
 
 void draw_hud_lock_target(void)
 {
-    asm volatile ("call ASM_draw_hud_lock_target\n"
-        :  :  : "eax" );
-}
+    struct Thing *p_dcthing;
+    struct Thing *p_vehicle;
+    struct Thing *p_target;
+    int VX, VY_m8, VZ;
+    int tgtimer;
 
-void draw_target_person(struct Thing *p_person, uint radius)
-{
-#if 0
-    asm volatile ("call ASM_draw_target_person\n"
-        : : "a" (p_person), "d" (radius));
-    return;
-#endif
-    struct EnginePoint ep;
-    struct TbSprite *p_bspr;
-    struct TbSprite *p_aspr;
-
-    if ((p_person->Flag & TngF_Destroyed) != 0)
-        return;
-
-    ep.X3d = PRCCOORD_TO_MAPCOORD(p_person->X) - engn_xc;
-    ep.Z3d = PRCCOORD_TO_MAPCOORD(p_person->Z) - engn_zc;
-    // TODO Why constant height of 120? Maybe differnt main body position for different thing types?
-    ep.Y3d = PRCCOORD_TO_YCOORD(p_person->Y) - engn_yc + 120;
-    ep.Flags = 0;
-    transform_point(&ep);
-
-    /* Under FX3D: record the box so the hardware renderer draws the bracket box
-     * tile transparently over the 3D (variant 0 = person). */
-    if (hwrender_active()) {
-        int half = radius + pop1_sprites[84].SWidth;
-        hwr_record_tgt_box(ep.pp.X, ep.pp.Y, (short)half, 0,
-          (float)PRCCOORD_TO_MAPCOORD(p_person->X),
-          (float)(PRCCOORD_TO_YCOORD(p_person->Y) + 120),
-          (float)PRCCOORD_TO_MAPCOORD(p_person->Z));
+    p_dcthing = &things[players[local_player_no].DirectControl[0]];
+    if ((p_dcthing->Flag & TngF_InVehicle) == 0) {
         return;
     }
 
-    p_aspr = &pop1_sprites[84];
-    p_bspr = &pop1_sprites[78];
-    LbSpriteDraw(ep.pp.X - radius - p_aspr->SWidth, ep.pp.Y - radius - p_aspr->SHeight, p_bspr);
-    p_bspr = &pop1_sprites[79];
-    LbSpriteDraw(ep.pp.X + radius, ep.pp.Y - radius - p_aspr->SHeight, p_bspr);
-    p_bspr = &pop1_sprites[81];
-    LbSpriteDraw(ep.pp.X + radius, ep.pp.Y + radius, p_bspr);
-    p_aspr = &pop1_sprites[87];
-    p_bspr = &pop1_sprites[80];
-    LbSpriteDraw(ep.pp.X - radius - p_aspr->SWidth, ep.pp.Y + radius, p_bspr);
-}
+    p_vehicle = &things[p_dcthing->U.UPerson.Vehicle];
+    if ((p_vehicle->SubType != SubTT_VEH_TANK) &&
+      (p_vehicle->SubType != SubTT_VEH_MECH)) {
+        return;
+    }
 
-void draw_target_vehicle(struct Thing *p_vehicle)
-{
-#if 0
-    asm volatile ("call ASM_draw_target_vehicle\n"
-        : : "a" (p_vehicle));
-    return;
-#endif
-    struct ShEnginePoint sp;
-    struct TbSprite *p_bspr;
-    struct TbSprite *p_aspr;
-    int cor_x, cor_y, cor_z;
-    int scr_x, scr_y, r;
-
-    cor_x = (p_vehicle->X >> 8) - engn_xc;
-    cor_z = (p_vehicle->Z >> 8) - engn_zc;
-    cor_y = 8 * (p_vehicle->Y >> 8) - engn_yc;
-
+    p_target = p_dcthing->PTarget;
+    if (p_target != NULL) // Invalid pointer correction
     {
-        int cor_lr, cor_sm;
-        if (abs(cor_x) <= abs(cor_z)) {
-            cor_sm = abs(cor_x);
-            cor_lr = abs(cor_z);
-        } else {
-            cor_sm = abs(cor_z);
-            cor_lr = abs(cor_x);
+        if ((p_target <= &things[0]) || (p_target >= &things[THINGS_LIMIT])) {
+            LOGERR("Tried to shoot at invalid target 0x%p", p_target);
+            p_dcthing->PTarget = p_target = NULL;
         }
-        if (cor_lr + (cor_sm >> 1) > TILE_TO_MAPCOORD(20,0))
-            return;
     }
 
-    transform_shpoint(&sp, cor_x, cor_y - 8 * engn_yc, cor_z);
-
-    r = p_vehicle->Radius >> 4;
-
-    /* Under FX3D: record the box (variant 1 = vehicle). */
-    if (hwrender_active()) {
-        int half = r + pop1_sprites[84].SWidth;
-        hwr_record_tgt_box(sp.X, sp.Y, (short)half, 1,
-          (float)(p_vehicle->X >> 8), (float)(8 * (p_vehicle->Y >> 8)),
-          (float)(p_vehicle->Z >> 8));
+    if (p_target != NULL)
+    {
+        VX = PRCCOORD_TO_MAPCOORD(p_target->X);
+        VY_m8 = PRCCOORD_TO_YCOORD(p_target->Y) + 120;
+        VZ = PRCCOORD_TO_MAPCOORD(p_target->Z);
+    }
+    else if ((p_dcthing->Flag & TngF_ShootAtPos) == 0)
+    {
         return;
     }
+    else if ((p_dcthing->Flag & TngF_PlayerAgent) != 0)
+    {
+        PlayerIdx plyr;
+        ushort plagent;
 
-    p_aspr = &pop1_sprites[84];
-    p_bspr = &pop1_sprites[85];
+        plyr = p_dcthing->U.UPerson.ComCur >> 2;
+        plagent = p_dcthing->U.UPerson.ComCur & 3;
+        VX = players[plyr].UserVX[plagent];
+        VY_m8 = 8 * players[plyr].UserVY[plagent];
+        VZ = players[plyr].UserVZ[plagent];
+    }
+    else
+    {
+        VX = p_dcthing->VX;
+        VY_m8 = 8 * p_dcthing->VY;
+        VZ = p_dcthing->VZ;
+    }
 
-    scr_x = sp.X - r - p_aspr->SWidth;
-    scr_y = sp.Y - r - p_aspr->SHeight;
-    LbSpriteDraw(scr_x, scr_y, p_aspr);
+    tgtimer = p_vehicle->OldTarget;
+    if (tgtimer < 2048)
+    {
+        short rctsize, lnlen, lnthick;
+        TbPixel colour;
 
-    scr_x = sp.X + r;
-    scr_y = sp.Y - r - p_aspr->SHeight;
-    LbSpriteDraw(scr_x, scr_y, p_bspr);
+        if (tgtimer >= 24) {
+            rctsize = tgtimer >> 1;
+            colour = colour_lookup[4];
+        } else {
+            rctsize = 12;
+            colour = colour_lookup[2];
+        }
+        rctsize = (rctsize * overall_scale) >> 8;
+        lnthick = (1 * overall_scale) >> 8;
+        if (lnthick < 1)
+            lnthick = 1;
+        lnlen = (8 * overall_scale) >> 8;
 
-    p_aspr = &pop1_sprites[87];
-    p_bspr = &pop1_sprites[86];
-
-    scr_x = sp.X + r;
-    scr_y = sp.Y + r;
-    LbSpriteDraw(scr_x, scr_y, p_aspr);
-
-    scr_x = sp.X - r - p_aspr->SWidth;
-    scr_y = sp.Y + r;
-    LbSpriteDraw(scr_x, scr_y, p_bspr);
+         enlist_hud_draw_mapcoord_corner_rect(VX, VY_m8, VZ, rctsize, rctsize,
+           lnlen, lnthick, 0, colour);
+    }
 }
 
-void draw_hud_health_bar(int x, int y, struct Thing *p_thing)
+void draw_hud_old_frame_health_bar(int x, int y, struct Thing *p_thing, short space)
 {
     int dx, dy;
-    int hp_per_px, val_cur;
+    int hp_per_px, val_cur, val_max;
     int h_total, h_cur, h_ext, w;
+    ushort drwflags;
     TbPixel colour;
 
-    dx = (9 * overall_scale) >> 8;
+    dx = (((space >> 1) + 2) * overall_scale) >> 8;
     dy = (10 * overall_scale) >> 8;
     h_total = -(15 * overall_scale) >> 8;
     w = (2 * overall_scale) >> 8;
 
-    hp_per_px = p_thing->U.UPerson.MaxHealth / dy;
+    if (p_thing->Type == TT_VEHICLE)
+        val_max = p_thing->U.UVehicle.MaxHealth;
+    else
+        val_max = p_thing->U.UPerson.MaxHealth;
+    hp_per_px = val_max / dy;
     if (hp_per_px == 0)
         hp_per_px = 1;
 
-    if (p_thing->Health <= p_thing->U.UPerson.MaxHealth)
+    if (p_thing->Health <= val_max)
         val_cur = p_thing->Health;
     else
-        val_cur = p_thing->U.UPerson.MaxHealth;
+        val_cur = val_max;
 
     h_cur = val_cur / hp_per_px;
     if (h_cur > dy)
-      h_cur = dy;
+        h_cur = dy;
 
-    lbDisplay.DrawFlags = Lb_SPRITE_TRANSPAR4;
+    drwflags = Lb_SPRITE_TRANSPAR4;
     colour = colour_lookup[ColLU_BLUE];
-    LbDrawBox(dx + x, y + h_total, w, dy, colour);
+    enlist_hud_draw_box(dx + x, y + h_total, w, dy,
+      drwflags, 32, colour);
 
     if (p_thing->Health >= 0)
     {
-        lbDisplay.DrawFlags = 0;
+        drwflags = 0;
         if (h_cur < 3)
             colour = colour_lookup[ColLU_RED];
-        LbDrawBox(x + dx, y + dy + h_total - h_cur, w, h_cur, colour);
+        enlist_hud_draw_box(x + dx, y + dy + h_total - h_cur, w, h_cur,
+          drwflags, 32, colour);
 
         // Extra health if the thing is above max (soul gun bonus)
-        if (p_thing->Health > p_thing->U.UPerson.MaxHealth)
+        if (p_thing->Health > val_max)
         {
-            h_ext = (p_thing->Health - p_thing->U.UPerson.MaxHealth) / hp_per_px;
+            h_ext = (p_thing->Health - val_max) / hp_per_px;
             if (h_ext > dy)
                 h_ext = dy;
 
-            lbDisplay.DrawFlags = Lb_SPRITE_TRANSPAR4;
+            drwflags = Lb_SPRITE_TRANSPAR4;
             colour = colour_lookup[ColLU_YELLOW];
-            LbDrawBox(dx + x, y + h_total, w, dy, colour);
-            lbDisplay.DrawFlags = 0;
-            LbDrawBox(x + dx, y + dy + h_total - h_ext, w, h_ext, colour);
+            enlist_hud_draw_box(dx + x, y + h_total, w, dy,
+              drwflags, 32, colour);
+
+            drwflags = 0;
+            enlist_hud_draw_box(x + dx, y + dy + h_total - h_ext, w, h_ext,
+              drwflags, 32, colour);
         }
     }
 }
 
-void draw_hud_shield_bar(int x, int y, struct Thing *p_thing)
+void draw_hud_old_frame_shield_bar(int x, int y, struct Thing *p_thing, short space)
 {
     int dx, dy;
     int sp_per_px;
     int h_total, h_cur, w;
+    ushort drwflags;
     TbPixel colour;
 
-    dx = (15 * overall_scale) >> 8;
+    dx = (((space >> 1) + 7) * overall_scale) >> 8;
     dy = (10 * overall_scale) >> 8;
     h_total = -(20 * overall_scale) >> 8;
     w = (2 * overall_scale) >> 8;
@@ -353,73 +412,128 @@ void draw_hud_shield_bar(int x, int y, struct Thing *p_thing)
       h_cur = dy;
 
     colour = colour_lookup[ColLU_BLUE];
-    lbDisplay.DrawFlags = Lb_SPRITE_TRANSPAR4;
-    LbDrawBox(dx + x, h_total + y, w, dy, colour);
+    drwflags = Lb_SPRITE_TRANSPAR4;
+    enlist_hud_draw_box(dx + x, h_total + y, w, dy,
+      drwflags, 32, colour);
+
     if (p_thing->U.UPerson.ShieldEnergy > 0)
     {
-        lbDisplay.DrawFlags = 0;
+        drwflags = 0;
         if (h_cur < 3)
             colour = colour_lookup[ColLU_RED];
-        LbDrawBox(x + dx, y + dy + h_total - h_cur, w, h_cur, colour);
+        enlist_hud_draw_box(x + dx, y + dy + h_total - h_cur, w, h_cur,
+          drwflags, 32, colour);
     }
 }
 
-void draw_unkn1_standard_sprite(ushort fr, int scr_x, int scr_y)
-{
-    struct Frame *p_frm;
-    struct Element *p_el;
-    int el;
-
-    p_frm = &frame[fr];
-    for (el = p_frm->FirstElement; ; el = p_el->Next)
-    {
-        struct TbSprite *spr;
-        int sscr_x, sscr_y;
-
-        p_el = &melement_ani[el];
-        if (p_el <= melement_ani)
-            break;
-        if ((p_el->Flags & 0xFE00) != 0)
-            continue;
-        spr = (struct TbSprite *)((ubyte *)m_sprites + p_el->ToSprite);
-        if (spr <= m_sprites)
-            continue;
-
-        lbDisplay.DrawFlags = p_el->Flags & 0x07;
-        sscr_y = scr_y + (p_el->Y >> 1);
-        sscr_x = scr_x + (p_el->X >> 1);
-        LbSpriteDraw(sscr_x, sscr_y, spr);
-    }
-    lbDisplay.DrawFlags = 0;
-}
-
-void draw_hud_target_old_frame(struct Thing *p_target, int frm)
+void draw_hud_target_old_frame(struct Thing *p_target, int frm, short space)
 {
     struct EnginePoint ep;
 
     ep.X3d = PRCCOORD_TO_MAPCOORD(p_target->X) - engn_xc;
+    ep.Y3d = PRCCOORD_TO_YCOORD(p_target->Y); // subtracted within transform_point(): - 8 * engn_yc;
     ep.Z3d = PRCCOORD_TO_MAPCOORD(p_target->Z) - engn_zc;
-    ep.Y3d = PRCCOORD_TO_YCOORD(p_target->Y) - engn_yc;
     ep.Flags = 0;
     transform_point(&ep);
 
-    if ((overall_scale == 256) || (overall_scale <= 0) || (overall_scale >= 4096))
-    {
-        int sh_x;
-        sh_x = (12 * overall_scale) >> 9;
-        draw_unkn1_standard_sprite(frm +  0, ep.pp.X - sh_x, ep.pp.Y);
-        draw_unkn1_standard_sprite(frm + 10, ep.pp.X + sh_x, ep.pp.Y);
-    }
-    else
-    {
-        int sh_x;
-        sh_x = (12 * overall_scale) >> 9;
-        draw_frame_scaled_alpha(ep.pp.X - sh_x, ep.pp.Y, frm +  0, overall_scale, PALETTE_FADE_LEVELS / 2);
-        draw_frame_scaled_alpha(ep.pp.X + sh_x, ep.pp.Y, frm + 10, overall_scale, PALETTE_FADE_LEVELS / 2);
+    int sh_x;
+    ubyte brig;
+
+    sh_x = (space * overall_scale) >> 9;
+    brig = PALETTE_FADE_LEVELS / 2;
+
+    enlist_hud_draw_frame_alpha(ep.pp.X - sh_x, ep.pp.Y, frm +  0, 0, overall_scale, brig);
+    enlist_hud_draw_frame_alpha(ep.pp.X + sh_x, ep.pp.Y, frm + 10, 0, overall_scale, brig);
+
+    draw_hud_old_frame_health_bar(ep.pp.X, ep.pp.Y, p_target, space);
+    draw_hud_old_frame_shield_bar(ep.pp.X, ep.pp.Y, p_target, space);
+}
+
+void draw_target_person(struct Thing *p_person, int radius)
+{
+    int cor_x, cor_y_m8, cor_z;
+    int i, n;
+
+    if ((p_person->Flag & TngF_Destroyed) != 0)
+        return;
+
+    if (hud_show_target_health) {
+        draw_hud_target_old_frame(p_person, target_old_frameno, 8 + radius);
+        target_old_frameno = frame[target_old_frameno].Next;
+        return;
     }
 
-    draw_hud_health_bar(ep.pp.X, ep.pp.Y, p_target);
-    draw_hud_shield_bar(ep.pp.X, ep.pp.Y, p_target);
+    //TODO maybe initialize this during sprite loading?
+    n = sizeof(target_person_frame_elements_sprno)/sizeof(target_person_frame_elements_sprno[0]);
+    for (i = 0; i < n; i++) {
+        target_person_frame_elements_spr[i] = &pop1_sprites[target_person_frame_elements_sprno[i]];
+    }
+    target_person_frame_elements_spr[n] = NULL;
+
+    cor_x = PRCCOORD_TO_MAPCOORD(p_person->X);
+    // TODO Why constant height? Maybe differnt main body position for different thing types?
+    cor_y_m8 = PRCCOORD_TO_YCOORD(p_person->Y) + 8 * 15;
+    cor_z = PRCCOORD_TO_MAPCOORD(p_person->Z);
+
+    /* Under FX3D: record the box so the hardware renderer draws the bracket box
+     * tile transparently over the 3D (variant 0 = person). */
+    if (hwrender_active()) {
+        hwr_record_tgt_box_at(cor_x, cor_y_m8, cor_z,
+          radius + pop1_sprites[84].SWidth, 0);
+        return;
+    }
+
+    enlist_hud_draw_mapcoord_sprites_in_quarters_unscaled(cor_x,
+      cor_y_m8, cor_z, target_person_frame_elements_spr, 0, radius);
+}
+
+void draw_target_vehicle(struct Thing *p_vehicle)
+{
+    int cor_x, cor_y_m8, cor_z;
+    int radius;
+    int i, n;
+
+    if (hud_show_target_health) {
+        radius = (p_vehicle->Radius >> 4) + (p_vehicle->Radius >> 5);
+        draw_hud_target_old_frame(p_vehicle, target_old_frameno, 8 + radius);
+        target_old_frameno = frame[target_old_frameno].Next;
+        return;
+    }
+
+    //TODO maybe initialize this during sprite loading?
+    n = sizeof(target_vehicle_frame_elements_sprno)/sizeof(target_vehicle_frame_elements_sprno[0]);
+    for (i = 0; i < n; i++) {
+        target_vehicle_frame_elements_spr[i] = &pop1_sprites[target_vehicle_frame_elements_sprno[i]];
+    }
+    target_vehicle_frame_elements_spr[n] = NULL;
+
+    cor_x = PRCCOORD_TO_MAPCOORD(p_vehicle->X);
+    cor_y_m8 = PRCCOORD_TO_YCOORD(p_vehicle->Y);
+    cor_z = PRCCOORD_TO_MAPCOORD(p_vehicle->Z);
+    radius = p_vehicle->Radius >> 4;
+
+    {
+        int cor_lr, cor_sm;
+        if (abs(cor_x - engn_xc) <= abs(cor_z - engn_zc)) {
+            cor_sm = abs(cor_x - engn_xc);
+            cor_lr = abs(cor_z - engn_zc);
+        } else {
+            cor_sm = abs(cor_z - engn_zc);
+            cor_lr = abs(cor_x - engn_xc);
+        }
+        if (cor_lr + (cor_sm >> 1) > TILE_TO_MAPCOORD(20,0))
+            return;
+    }
+
+    /* Under FX3D: record the box (variant 1 = vehicle). */
+    if (hwrender_active()) {
+        hwr_record_tgt_box_at(cor_x, cor_y_m8, cor_z,
+          radius + pop1_sprites[84].SWidth, 1);
+        return;
+    }
+
+    enlist_hud_draw_mapcoord_sprites_in_quarters_unscaled(cor_x,
+      cor_y_m8, cor_z, target_vehicle_frame_elements_spr, 0, radius);
 }
 
 void draw_hud_target2(short dcthing, short target)
@@ -462,12 +576,6 @@ void draw_hud_target2(short dcthing, short target)
             break;
         }
     }
-    // Vehicles have their own health drawing method
-    if ((p_target->Type != TT_VEHICLE) && hud_show_target_health)
-    {
-        draw_hud_target_old_frame(p_target, target_old_frameno);
-    }
-    target_old_frameno = frame[target_old_frameno].Next;
 }
 
 /******************************************************************************/

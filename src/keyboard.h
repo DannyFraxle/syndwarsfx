@@ -136,6 +136,8 @@ extern ushort kbkeys[GKey_KEYS_COUNT];
  */
 extern JoyButtonSet jskeys[GKey_KEYS_COUNT];
 
+extern ubyte keyboard_mode_direct;
+
 /** Type of joystick selected with controls.
  */
 extern ubyte ctl_joystick_type;
@@ -238,6 +240,9 @@ void sprint_gamekey_combination_kbd(char *ostr, GameKey gkey);
 void set_default_game_keys(void);
 
 TbResult joy_ext_driver_irq_init(int irqno);
+
+TbKeyCode screen_wait_seconds_or_until_continue_key(int sec);
+TbKeyCode screen_wait_seconds_or_until_yesno_key(int sec);
 
 #endif
 /******************************************************************************/

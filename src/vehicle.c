@@ -44,13 +44,6 @@
 
 #pragma pack(1)
 
-struct CarGlare { // sizeof=7
-    short Dix;
-    short Diy;
-    short Diz;
-    ubyte Flag;
-};
-
 // TODO Maybe this is the same as players count, maybe not; owner field does not typically store player number
 #define MECH_OWNER_LIMIT 8
 
@@ -85,8 +78,9 @@ struct unkn_mech_struc3 { // sizeof=0x76
     s32 field_64;
     s32 field_68;
     s32 field_6C;
-    ubyte field_70[3];
-    ubyte field_73[2];
+    ubyte field_70[2];
+    ubyte field_72[2];
+    ubyte field_74;
     ubyte field_75;
 };
 
@@ -115,17 +109,18 @@ struct unkn_mech_struc4 { // sizeof=0x7A
 };
 
 struct unkn_mech_struc5_s1 { // sizeof=24
-    s32 field_0;
-    s32 field_4;
-    s32 field_8;
-    ubyte field_C[12];
+    s32 unkst5sub_04;
+    s32 unkst5sub_08;
+    s32 unkst5sub_0C;
+    s32 unkst5sub_10;
+    s32 unkst5sub_14;
+    ubyte unkst5sub_18[4];
 };
 
 struct unkn_mech_struc5 { // sizeof=0x1A9
     s32 field_0;
-    s32 field_4;
-    s32 field_8;
-    struct unkn_mech_struc5_s1 field_C[16];
+    struct unkn_mech_struc5_s1 field_4[16];
+    ubyte field_184[8];
     ubyte field_18C[24];
     ubyte field_1A4[4];
     ubyte field_1A8;
@@ -230,64 +225,36 @@ struct VehStateConfig vehicle_states[] = {
   {"UNKN_52",},
 };
 
-struct CarGlare car_glare[] = {
-  {0, 16, 336, 0},
-  {-96, -64, 400, 0},
-  {128, -64, 400, 0},
-  {0, -96, 304, 0},
-  {-208, -32, -240, 0},
-  {208, -32, -240, 0},
-  {128, -144, 240, 0},
-  {-112, -144, 240, 0},
-  {96, -32, 304, 0},
-  {-80, -32, 304, 0},
-  {96, -96, 528, 0},
-  {-80, -96, 528, 0},
-  {-128, -16, 288, 1},
-  {144, -16, 288, 2},
-  {112, -112, -96, 2},
-  {-96, -112, -96, 1},
-  {-80, -368, 48, 1},
-  {96, -368, 48, 2},
-  {-32, -64, 160, 0},
-  {112, -16, 304, 0},
-  {-96, -16, 304, 0},
-  {-96, -224, 224, 1},
-  {80, -224, 224, 2},
-  {-96, -224, -288, 2},
-  {80, -224, -288, 1},
-  {-144, 0, 224, 1},
-  {176, 0, 224, 2},
-  {-112, -32, 448, 0},
-  {144, -32, 448, 0},
-  {-224, -176, 576, 0},
-  {224, -176, 576, 0},
-  {0, 16, 336, 0},
-  {-96, -64, 400, 0},
-  {128, -64, 400, 0},
-  {-160, -672, -688, 0},
-  {160, -672, -688, 0},
-  {-112, -32, 448, 0},
-  {144, -32, 448, 0},
-  {0, -96, 304, 0},
-  {112, -16, 304, 0},
-  {-96, -16, 304, 0},
-};
+void *dword_177750 = NULL;
+struct unkn_mech_struc7 *unkn_mech_stct7 = NULL;
 
-extern struct unkn_mech_struc3 *unkn_mech_arr3; // = NULL;
-extern struct unkn_mech_struc4 *unkn_mech_arr4; // = NULL;
-extern struct unkn_mech_struc5 *unkn_mech_arr5; // = NULL;
-extern struct unkn_mech_struc1 *unkn_mech_arr1; // = NULL;
-extern ubyte *unkn_mech_arr6; // = NULL;
-extern struct unkn_mech_struc2 *unkn_mech_arr2; // = NULL;
-extern struct M33 unkn_mech_mat8;
+struct unkn_mech_struc3 *unkn_mech_arr3 = NULL;
+struct unkn_mech_struc4 *unkn_mech_arr4 = NULL;
+struct unkn_mech_struc5 *unkn_mech_arr5 = NULL;
+struct unkn_mech_struc1 *unkn_mech_arr1 = NULL;
+ubyte *unkn_mech_arr6 = NULL;
+struct unkn_mech_struc2 *unkn_mech_arr2 = NULL;
+struct M33 unkn_mech_mat8;
 
-extern s32 mech_last_cor_x;
-extern s32 mech_last_cor_y;
-extern s32 mech_last_cor_z;
-extern s32 mech_unkn_tile_y2;
-extern s32 mech_unkn_tile_x3;
-extern s32 mech_unkn_tile_y3;
+s32 mech_last_cor_x = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+s32 mech_last_cor_y = TILE_TO_MAPCOORD(1, 0);
+s32 mech_last_cor_z = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+
+// to be removed after ASM use is gone
+s32 mech_unkn_tile_y2;
+s32 mech_unkn_tile_x3;
+s32 mech_unkn_tile_y3;
+
+s32 mech_rocket1_launch_cor_x = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+s32 mech_rocket1_launch_cor_y = TILE_TO_MAPCOORD(1, 0);
+s32 mech_rocket1_launch_cor_z = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+
+s32 mech_rocket2_launch_cor_x = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+s32 mech_rocket2_launch_cor_y = TILE_TO_MAPCOORD(1, 0);
+s32 mech_rocket2_launch_cor_z = TILE_TO_MAPCOORD(MAP_TILE_WIDTH/2, 127);
+
+s32 unkn_mech_var10 = 0;
+s32 unkn_mech_var11 = 0;
 
 const char *vehicle_type_name(ushort vtype)
 {
@@ -340,12 +307,79 @@ void snprint_vehicle_state(char *buf, ulong buflen, struct Thing *p_thing)
     snprintf(s, buflen - (s-buf), " )");
 }
 
+void mech_clear_all_fld72(void)
+{
+    ushort i;
+    ushort owner;
+
+    for (owner = 0; owner < MECH_OWNER_LIMIT; owner++)
+    {
+        struct unkn_mech_struc3 *p_u3itm;
+
+        p_u3itm = &unkn_mech_arr3[owner];
+        for (i = 0; i < 2; i++) {
+            p_u3itm->field_72[i] = 0;
+        }
+    }
+}
+
+void mech_unkn_func_02(void)
+{
+#if 0
+    asm volatile ("call ASM_mech_unkn_func_02\n"
+        :  :  : "eax" );
+    return;
+#endif
+    unkn_mech_var10 = 0;
+    unkn_mech_var11 = 0;
+
+    mech_clear_all_fld72();
+}
+
 int load_mech_dat(const char *fname)
 {
+#if 0
     int ret;
     asm volatile ("call ASM_load_mech_dat\n"
         : "=r" (ret) : "a" (fname));
     return ret;
+#endif
+    TbFileHandle fh;
+    int i, k;
+
+    fh = LbFileOpen(fname, Lb_FILE_MODE_READ_ONLY);
+    if (fh == INVALID_FILE) {
+        return 0;
+    }
+
+    for (i = 0; i < 64; i++)
+    {
+        struct unkn_mech_struc5 *p_u5itm;
+
+        p_u5itm = &unkn_mech_arr5[i];
+        LbFileRead(fh, p_u5itm, sizeof(struct unkn_mech_struc5));
+
+        for (k = 0; k < 17; k++)
+        {
+            p_u5itm->field_4[k].unkst5sub_0C = 0x800 - p_u5itm->field_4[k].unkst5sub_0C;
+            p_u5itm->field_4[k].unkst5sub_14 = 0x800 - p_u5itm->field_4[k].unkst5sub_14;
+            p_u5itm->field_4[k].unkst5sub_0C &= 0x7FF;
+            p_u5itm->field_4[k].unkst5sub_10 &= 0x7FF;
+            p_u5itm->field_4[k].unkst5sub_14 &= 0x7FF;
+            p_u5itm->field_4[k].unkst5sub_04 = -p_u5itm->field_4[k].unkst5sub_04;
+        }
+    }
+
+    for (i = 0; i < 16; i++) {
+        LbFileRead(fh, &unkn_mech_arr2[i], sizeof(struct unkn_mech_struc2));
+    }
+
+    for (i = 0; i < 1024; i++) {
+        LbFileRead(fh, &unkn_mech_arr1[i], sizeof(struct unkn_mech_struc1));
+    }
+
+    LbFileClose(fh);
+    return 1;
 }
 
 void init_mech(void)
@@ -355,8 +389,6 @@ void init_mech(void)
         :  :  : "eax" );
 #endif
     u32 a1idx;
-    int i;
-    ushort owner;
 
     unkn_mech_arr4 = &unkn_mech_stct7->field_3B0[0];
     unkn_mech_arr5 = &unkn_mech_stct7->field_7DB0[0];
@@ -373,12 +405,7 @@ void init_mech(void)
 
     load_mech_dat("data/mech.dat");
 
-    for (owner = 0; owner < MECH_OWNER_LIMIT; owner++)
-    {
-        for (i = 0; i < 2; i++) {
-            unkn_mech_arr3[owner].field_73[i] = 0;
-        }
-    }
+    mech_clear_all_fld72();
     unkn_mech_arr3->field_6C = 0;
     a1idx = unkn_mech_arr2[unkn_mech_arr3->field_6C].field_0;
     unkn_mech_arr3->field_64 = a1idx;
@@ -408,12 +435,6 @@ TbBool vehicle_is_destroyed(ThingIdx thing)
 
     p_thing = &things[thing];
     return thing_is_destroyed(thing) || (p_thing->Type != TT_VEHICLE);
-}
-
-void mech_unkn_func_02(void)
-{
-    asm volatile ("call ASM_mech_unkn_func_02\n"
-        :  :  : "eax" );
 }
 
 void mech_unkn_func_09(ThingIdx thing)
@@ -460,7 +481,6 @@ void veh_add(struct Thing *p_vehicle, short frame)
         coord_x = PRCCOORD_TO_MAPCOORD(p_vehicle->X);
         coord_y = PRCCOORD_TO_MAPCOORD(p_vehicle->Y);
         coord_z = PRCCOORD_TO_MAPCOORD(p_vehicle->Z);
-        byte_1C83D1 = 0;
         snobj = copy_prim_obj_to_game_object(coord_x, coord_z, -19 - prim_unknprop01, coord_y + 20);
         p_mgun->X = 0;
         p_mgun->Y = 0x2800;
@@ -493,7 +513,6 @@ void veh_add(struct Thing *p_vehicle, short frame)
         coord_x = PRCCOORD_TO_MAPCOORD(p_vehicle->X);
         coord_y = PRCCOORD_TO_MAPCOORD(p_vehicle->Y);
         coord_z = PRCCOORD_TO_MAPCOORD(p_vehicle->Z);
-        byte_1C83D1 = 0;
         snobj = copy_prim_obj_to_game_object(coord_x, coord_z, -27 - prim_unknprop01, coord_y + 20);
         p_mgun->X = 0;
         p_mgun->Y = 0x1E00;
@@ -523,7 +542,6 @@ void veh_add(struct Thing *p_vehicle, short frame)
         p_mgun->U.UMGun.MatrixIndex = matx;
         p_mgun->StartFrame = frame;
 
-        byte_1C83D1 = 0;
         coord_x = PRCCOORD_TO_MAPCOORD(p_vehicle->X);
         coord_y = PRCCOORD_TO_MAPCOORD(p_vehicle->Y);
         coord_z = PRCCOORD_TO_MAPCOORD(p_vehicle->Z);

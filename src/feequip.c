@@ -38,7 +38,6 @@
 #include "guiboxes.h"
 #include "guitext.h"
 #include "display.h"
-#include "campaign.h"
 #include "cybmod.h"
 #include "game_sprts.h"
 #include "game_data.h"
@@ -65,17 +64,15 @@ struct ScreenInfoBox equip_cost_box = {0};
 extern struct ScreenButton equip_all_agents_button;
 extern struct ScreenShape equip_agent_select_shapes[5];
 
-extern ubyte byte_155174; // = 166;
-extern ubyte byte_155175[];
-extern ubyte byte_155180; // = 109;
-extern ubyte byte_155181[];
-extern ubyte cheat_research_weapon;
-extern ubyte equip_agents_panel_draw_state;
-extern ubyte equip_agent_name_draw_state;
+ubyte cheat_research_weapon = 0;
+ubyte equip_agents_panel_draw_state = 0;
+ubyte equip_agent_name_draw_state = 0;
+ubyte display_box_content = DiBoxCt_ANIM;
 
-extern ubyte mo_from_agent;
+ubyte mo_from_agent = 0;
+ubyte refresh_equip_list = 0;
 
-extern char equip_cost_text[20];
+char equip_cost_text[20];
 
 /* Points for shape of the agent selection buttons, X coords.
  */
@@ -99,18 +96,10 @@ short agent_name_shape_points_y[] = {
 };
 
 ubyte selected_weapon = 0;
+sbyte selected_agent = -1;
 ubyte mo_weapon = 0;
 
 /******************************************************************************/
-
-ubyte ac_display_weapon_info(struct ScreenTextBox *box);
-ubyte ac_show_weapon_name(struct ScreenTextBox *box);
-ubyte ac_show_weapon_list(struct ScreenTextBox *box);
-ubyte do_equip_offer_buy(ubyte click);
-ubyte ac_sell_equipment(ubyte click);
-ubyte ac_select_all_agents(ubyte click);
-void ac_weapon_flic_data_to_screen(void);
-ubyte ac_do_equip_all_agents_set(ubyte click);
 
 ubyte do_equip_offer_buy_cybmod(ubyte click);
 
@@ -162,14 +151,9 @@ void equip_name_box_redraw(struct ScreenTextBox *p_box)
     {
         text = NULL;
     }
-    else if (is_research_weapon_completed(selected_weapon) || (login_control__State != LognCt_Unkn6))
+    else if (is_research_weapon_completed(selected_weapon) || (login_control[0].State != LognCt_Unkn6))
     {
-        struct Campaign *p_campgn;
-        ushort strid;
-
-        p_campgn = &campaigns[background_type];
-        strid = p_campgn->WeaponsTextIdShift + selected_weapon - 1;
-        text = gui_strings[strid];
+        text = weapon_full_name(selected_weapon);
     }
     else
     {
@@ -195,8 +179,8 @@ void equip_display_box_redraw(struct ScreenTextBox *p_box)
         p_box->Lines = 0;
         if (selected_weapon == 0) {
             text = NULL;
-        } else if (is_research_weapon_completed(selected_weapon) || (login_control__State != LognCt_Unkn6)) {
-            text = &weapon_text[weapon_text_index[selected_weapon]];
+        } else if (is_research_weapon_completed(selected_weapon) || (login_control[0].State != LognCt_Unkn6)) {
+            text = weapon_description_text(selected_weapon);
         } else {
             text = gui_strings[536];
         }
@@ -286,7 +270,7 @@ ubyte do_equip_offer_buy_weapon(ubyte click)
 
     if (nbought > 0)
     {
-        if ((login_control__State == LognCt_Unkn5 && (net_game_play_flags & NGPF_Unkn08) != 0)) {
+        if ((login_control[0].State == LognCt_NetStarted && (net_game_play_flags & NGPF_Unkn08) != 0)) {
             net_players_copy_equip_and_cryo();
         }
     }
@@ -301,7 +285,7 @@ ubyte do_equip_offer_buy(ubyte click)
         return 0;
     }
 
-    if ((login_control__State == LognCt_Unkn5) && ((net_game_play_flags & NGPF_Unkn08) != 0))
+    if ((login_control[0].State == LognCt_NetStarted) && ((net_game_play_flags & NGPF_Unkn08) != 0))
     {
         if (!net_local_player_hosts_the_game())
             return 0;
@@ -326,7 +310,7 @@ ubyte sell_equipment(ubyte click)
 {
     TbBool sold;
 
-    if ((login_control__State == LognCt_Unkn5) && ((net_game_play_flags & NGPF_Unkn08) != 0))
+    if ((login_control[0].State == LognCt_NetStarted) && ((net_game_play_flags & NGPF_Unkn08) != 0))
     {
         if (!net_local_player_hosts_the_game())
             return 0;
@@ -359,7 +343,7 @@ ubyte sell_equipment(ubyte click)
             }
 
         }
-        if ((login_control__State == LognCt_Unkn5) && ((net_game_play_flags & NGPF_Unkn08) != 0))
+        if ((login_control[0].State == LognCt_NetStarted) && ((net_game_play_flags & NGPF_Unkn08) != 0))
         {
             net_players_copy_equip_and_cryo();
         }
@@ -386,7 +370,7 @@ ubyte equip_offer_can_buy_or_sell(WeaponType wtype)
         short plagent;
 
         if (is_research_weapon_completed(wtype) ||
-          (login_control__State != LognCt_Unkn6))
+          (login_control[0].State != LognCt_Unkn6))
             return 1;
 
         for (plagent = 0; plagent < 4; plagent++)
@@ -404,7 +388,7 @@ ubyte equip_offer_can_buy_or_sell(WeaponType wtype)
         return 2;
 
     if (is_research_weapon_completed(wtype) ||
-      (login_control__State != LognCt_Unkn6))
+      (login_control[0].State != LognCt_Unkn6))
         return 1;
 
     return 0;
@@ -519,7 +503,7 @@ TbBool weapon_available_for_purchase(WeaponType wtype)
     wdef = &weapon_defs[wtype];
 
     return ((wdef->Flags & WEPDFLG_CanPurchease) && (research.WeaponsCompleted & (1 << (wtype-1))))
-            || (login_control__State == LognCt_Unkn5 && login_control__TechLevel >= weapon_tech_level[wtype]);
+            || (login_control[0].State == LognCt_NetStarted && login_control[0].TechLevel >= weapon_tech_level[wtype]);
 }
 
 ubyte flashy_draw_agent_panel_shape(struct ScreenShape *p_shape, ubyte gbstate)
@@ -998,7 +982,7 @@ void draw_display_box_content_wep(struct ScreenTextBox *p_box)
             p_box->TextFadePos++;
         else
             embanim_do_next_frame(AniSl_EQVIEW);
-        draw_flic_purple_list(ac_weapon_flic_data_to_screen);
+        draw_flic_purple_list(weapon_flic_data_to_screen);
         break;
     }
 }
@@ -1036,7 +1020,7 @@ ubyte display_weapon_info(struct ScreenTextBox *box)
     lbFontPtr = small_med_font;
 
     // Weapon category
-    if (is_research_weapon_completed(selected_weapon) || (login_control__State != LognCt_Unkn6))
+    if (is_research_weapon_completed(selected_weapon) || (login_control[0].State != LognCt_Unkn6))
         stridx = 59 + weapon_defs[selected_weapon].Category;
     else
         stridx = 65;
@@ -1091,7 +1075,7 @@ ubyte show_weapon_list(struct ScreenTextBox *box)
     int h0;
     int sheight;
     short wep_line;
-    struct TbSprite *spr;
+    struct TbSprite *p_spr;
 
     if ((box->Flags & 0x8000) == 0)
     {
@@ -1117,8 +1101,8 @@ ubyte show_weapon_list(struct ScreenTextBox *box)
       box->Width - 20, box->ScrollWindowHeight + 23);
     lbFontPtr = small_med_font;
     h0 = 3;
-    spr = &fepanel_sprites[15 + 0];
-    sheight = spr->SHeight;
+    p_spr = &fepanel_sprites[15 + 0];
+    sheight = p_spr->SHeight;
 
     for (wep_line = box->TextTopLine; (wep_line < WEP_TYPES_COUNT) && (h0 + sheight < box->ScrollWindowHeight + 23); wep_line++)
     {
@@ -1154,22 +1138,15 @@ ubyte show_weapon_list(struct ScreenTextBox *box)
             lbDisplay.DrawFlags = 0;
             lbDisplay.DrawColour = 247;
         }
-        struct TbSprite *spr;
+        struct TbSprite *p_spr;
 
-        spr = &fepanel_sprites[weapon_sprite_index(wtype, true)];
+        p_spr = &fepanel_sprites[weapon_sprite_index(wtype, true)];
         lbDisplay.DrawFlags |= 0x8000;
-        draw_sprite_purple_list(text_window_x1 + 2, h0 + text_window_y1, spr);
+        draw_sprite_purple_list(text_window_x1 + 2, h0 + text_window_y1, p_spr);
         lbDisplay.DrawFlags &= ~0x8000;
-        {
-            struct Campaign *p_campgn;
-            ushort strid;
-
-            p_campgn = &campaigns[background_type];
-            strid = p_campgn->WeaponsTextIdShift + wtype - 1;
-            text = gui_strings[strid];
-        }
-        spr = &fepanel_sprites[15 + wtype - 1];
-        draw_text_purple_list2(spr->SWidth + 4, h0 + 1, text, 0);
+        text = weapon_full_name(wtype);
+        p_spr = &fepanel_sprites[15 + wtype - 1];
+        draw_text_purple_list2(p_spr->SWidth + 4, h0 + 1, text, 0);
         h0 += sheight + 3;
     }
     return 0;

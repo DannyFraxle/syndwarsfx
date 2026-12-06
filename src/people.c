@@ -20,6 +20,7 @@
 
 #include "bfmath.h"
 #include "bfmemory.h"
+#include "bfpalette.h"
 #include "bffile.h"
 #include "bfini.h"
 #include "bfutility.h"
@@ -27,13 +28,17 @@
 #include <assert.h>
 #include <stdlib.h>
 
+#include "engincam.h"
 #include "engincolour.h"
+#include "enginlights.h"
 #include "drawtext.h"
+#include "huddrwlstm.h"
 
 #include "bmbang.h"
 #include "bigmap.h"
 #include "building.h"
 #include "command.h"
+#include "drawshape.h"
 #include "drawtext_wrp.h"
 #include "enginsngobjs.h"
 #include "enginsngtxtr.h"
@@ -44,9 +49,11 @@
 #include "game_data.h"
 #include "game_options.h"
 #include "game_speed.h"
+#include "hud_draw.h"
 #include "lvdraw3d.h"
 #include "lvobjctv.h"
 #include "misstat.h"
+#include "pathtrig.h"
 #include "pepgroup.h"
 #include "player.h"
 #include "scandraw.h"
@@ -214,14 +221,23 @@ ubyte sfx_woman_shot[] = {
 };
 
 ushort female_peep = 0x2028;
+
+struct MyPath my_paths[1600];
+ushort path_count = 0;
 ushort head_my_path = 1;
 ushort word_1531DA = 1;
 
-extern sbyte burning_timer_delatas[8];
+ushort word_17FA58[400];
+
+sbyte burning_timer_delatas[] = {
+  0, 0, 1, 0, 1, 0, 0, 0,
+};
 extern short word_1AA38E;
 extern short word_1AA390;
 extern short word_1AA392;
 extern short word_1AA394;
+
+short unkn01_thing_idx = 0;
 
 void read_people_conf_file(void)
 {
@@ -869,6 +885,14 @@ short calc_person_speed(struct Thing *p_person)
     return speed;
 }
 
+short calc_person_heavy_weapon_spread(struct Thing *p_person)
+{
+    // The wider the shooter's mood swing and the less arm mod level
+    // they have, the more the shot is allowed to stray off target.
+    return 60 + abs(p_person->U.UPerson.Mood)
+      - 16 * cybmod_arms_level(&p_person->U.UPerson.UMod);
+}
+
 void person_set_helath_to_max_limit(struct Thing *p_person)
 {
     p_person->U.UPerson.MaxHealth = PERSON_MAX_HEALTH_LIMIT;
@@ -1341,12 +1365,235 @@ void set_person_animmode_walk(struct Thing *p_person)
     p_person->Speed = calc_person_speed(p_person);
 }
 
-int can_i_see_thing(struct Thing *p_me, struct Thing *p_him, int max_dist, ushort flags)
+int check_col_collision_floor(int cor_x, int cor_y, int cor_z)
 {
     int ret;
-    asm volatile ("call ASM_can_i_see_thing\n"
-        : "=r" (ret) : "a" (p_me), "d" (p_him), "b" (max_dist), "c" (flags));
+    asm volatile ("call ASM_check_col_collision_floor\n"
+        : "=r" (ret) : "a" (cor_x), "d" (cor_y), "b" (cor_z));
     return ret;
+}
+
+short do_vect_colide(struct MyMapElement *p_me, int x1, int y1, int z1, int x2, int y2, int z2)
+{
+    short ret;
+    // Pushed through a register holding them: a "g" operand may be placed
+    // relative to the stack pointer, which each push moves.
+    int stkargs[3];
+
+    stkargs[0] = (int)(intptr_t)x2;
+    stkargs[1] = (int)(intptr_t)y2;
+    stkargs[2] = (int)(intptr_t)z2;
+
+    asm volatile (
+      "push 8(%5)\n"
+      "push 4(%5)\n"
+      "push 0(%5)\n"
+      "call ASM_do_vect_colide\n"
+        : "=r" (ret)
+        : "a" (p_me), "d" (x1), "b" (y1), "c" (z1), "S" (stkargs)
+        : "cc", "memory");
+    return ret;
+}
+
+int can_i_see_thing(struct Thing *p_me, struct Thing *p_him, int max_dist, ushort flags)
+{
+    int cor_dx, cor_dy, cor_dz;
+    int distance;
+    int tl_dx, tl_dz;
+    int cor_swp_inc_x, cor_swp_inc_y, cor_swp_inc_z;
+    TbBool vehicle_involved;
+    int cor_him_x, cor_him_y, cor_him_z;
+    int cor_me_x, cor_me_y, cor_me_z;
+    int cor_swp_x, cor_swp_y, cor_swp_z;
+    short delta_angle;
+    int sweep_steps, step;
+    ubyte tl_him_zip;
+
+    if ((p_me == NULL) || (p_him == NULL))
+        return 0;
+    if ((p_him->Flag2 & (TgF2_ExistsOffMap|TgF2_Unkn0002)) != 0)
+        return 0;
+
+    vehicle_involved = (p_me->Type == TT_VEHICLE) || (p_him->Type == TT_VEHICLE);
+    if (((p_me->Flag & TngF_InVehicle) != 0) ||
+      ((p_him->Flag & TngF_InVehicle) != 0)) {
+        vehicle_involved = 1;
+    }
+
+    cor_him_x = PRCCOORD_TO_MAPCOORD(p_him->X);
+    cor_him_y = PRCCOORD_TO_MAPCOORD(p_him->Y);
+    cor_him_z = PRCCOORD_TO_MAPCOORD(p_him->Z);
+
+    cor_me_x = PRCCOORD_TO_MAPCOORD(p_me->X);
+    cor_me_y = PRCCOORD_TO_MAPCOORD(p_me->Y);
+    cor_me_z = PRCCOORD_TO_MAPCOORD(p_me->Z);
+
+    // Subtracting pre-shifted values would not always produce the same results
+    cor_dx = PRCCOORD_TO_MAPCOORD(p_him->X - p_me->X);
+    cor_dy = cor_him_y - cor_me_y;
+    cor_dz = PRCCOORD_TO_MAPCOORD(p_him->Z - p_me->Z);
+
+    distance = cor_dz * cor_dz + cor_dx * cor_dx;
+    if (max_dist < distance)
+        return 0;
+
+    distance += ((cor_dy * cor_dy) << 6);
+    delta_angle = arctan(cor_dx, -cor_dz);
+
+    if ((flags & 0x01) == 0)
+    {
+        short angl;
+        angl = (p_me->U.UPerson.Angle << 8) - delta_angle;
+        angl = (angl + 0x0800) & 0x7FF;
+        if (angl > 200 && angl < 0x7FF - 200)
+          return 0;
+    }
+    distance = LbSqrL(distance);
+
+    sweep_steps = distance >> 6;
+    if (sweep_steps == 0)
+        sweep_steps = 1;
+    if (distance == 0)
+        distance = 1;
+
+    {
+        struct MyMapElement *p_mapel;
+        short tl_him_x, tl_him_z;
+
+        tl_him_x = MAPCOORD_TO_TILE(cor_him_x);
+        tl_him_z = MAPCOORD_TO_TILE(cor_him_z);
+        p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_him_z + tl_him_x];
+        tl_him_zip = p_mapel->Zip;
+    }
+
+    cor_me_y += 18;
+
+    // TODO wouldn't it make sense to keep the values with fractional part, to avoid rounding down on each step?
+    cor_swp_x = cor_me_x;
+    cor_swp_y = cor_me_y;
+    cor_swp_z = cor_me_z;
+
+    cor_swp_inc_x = cor_dx / sweep_steps;
+    cor_swp_inc_y = cor_dy / sweep_steps;
+    cor_swp_inc_z = cor_dz / sweep_steps;
+
+    tl_dx = (cor_dx <= 0) ? -1 : 1;
+    tl_dz = (cor_dz <= 0) ? -1 : 1;
+
+    if (cor_dy != 0)
+        tl_him_zip = 0;
+
+    for (step = sweep_steps; step > 0; step--)
+    {
+      struct MyMapElement *p_mapel;
+      short tl_me_x, tl_me_z;
+
+
+      if ((cor_swp_x < 0) || (cor_swp_x >= MAP_COORD_WIDTH))
+          return 0;
+      if ((cor_swp_z < 0) || (cor_swp_z >= MAP_COORD_HEIGHT))
+          return 0;
+      if (vehicle_involved) {
+          if (check_col_collision(cor_swp_x, cor_swp_y, cor_swp_z))
+              return 0;
+      } else {
+          if (check_col_collision_floor(cor_swp_x, cor_swp_y, cor_swp_z))
+              return 0;
+      }
+
+      tl_me_x = MAPCOORD_TO_TILE(cor_swp_x);
+      tl_me_z = MAPCOORD_TO_TILE(cor_swp_z);
+
+      p_mapel = &game_my_big_map[MAP_TILE_WIDTH * tl_me_z + tl_me_x];
+
+      if (debug_hud_collision || byte_1C844F)
+      {
+          char locstr[12];
+          sprintf(locstr, "%d", (int)p_mapel->Zip);
+          draw_mapcoord_simple_text_at_ground(cor_swp_x, cor_swp_z, locstr);
+      }
+
+      if ((tl_him_zip != 0) && (tl_him_zip == p_mapel->Zip))
+        break;
+
+      if (!vehicle_involved)
+      {
+          int cor_x, cor_z;
+          {
+              if (debug_hud_collision || byte_1C844F) {
+                  cor_x = (cor_swp_x & 0xFF00);
+                  cor_z = (cor_swp_z & 0xFF00);
+                  draw_map_flat_rect(cor_x, 8 * cor_swp_y, cor_z, 256, 256, colour_lookup[0]);
+              }
+              p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (tl_me_z) + (tl_me_x)];
+              if (do_vect_colide(p_mapel, cor_me_x, cor_me_y, cor_me_z,
+                cor_him_x, cor_him_y, cor_him_z))
+                  return 0;
+          }
+          if (tl_dx != 0)
+          {
+              if (debug_hud_collision || byte_1C844F) {
+                  cor_x = (cor_swp_x & 0xFF00) + TILE_TO_MAPCOORD(tl_dx, 0);
+                  cor_z = (cor_swp_z & 0xFF00);
+                  draw_map_flat_rect(cor_x, 8 * cor_swp_y, cor_z, 256, 256, colour_lookup[2]);
+              }
+              p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (tl_me_z) + (tl_me_x + tl_dx)];
+              if (do_vect_colide(p_mapel, cor_me_x, cor_me_y, cor_me_z,
+                cor_him_x, cor_him_y, cor_him_z))
+                  return 0;
+          }
+          if (tl_dz != 0)
+          {
+              if (debug_hud_collision || byte_1C844F) {
+                  cor_x = (cor_swp_x & 0xFF00);
+                  cor_z = (cor_swp_z & 0xFF00) + TILE_TO_MAPCOORD(tl_dz, 0);
+                  draw_map_flat_rect(cor_x, 8 * cor_swp_y, cor_z, 256, 256, colour_lookup[4]);
+              }
+              p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (tl_me_z + tl_dz) + (tl_me_x)];
+              if (do_vect_colide(p_mapel, cor_me_x, cor_me_y, cor_me_z,
+                cor_him_x, cor_him_y, cor_him_z))
+                  return 0;
+          }
+          {
+              if (debug_hud_collision || byte_1C844F) {
+                  cor_x = (cor_swp_x & 0xFF00) + TILE_TO_MAPCOORD(tl_dx, 0);
+                  cor_z = (cor_swp_z & 0xFF00) + TILE_TO_MAPCOORD(tl_dz, 0);
+                  draw_map_flat_rect(cor_x, 8 * cor_swp_y, cor_z, 256, 256, colour_lookup[3]);
+              }
+              p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (tl_me_z + tl_dz) + (tl_me_x + tl_dx)];
+              if (do_vect_colide(p_mapel, cor_me_x, cor_me_y, cor_me_z,
+                cor_him_x, cor_him_y, cor_him_z))
+                  return 0;
+          }
+      }
+      if (debug_hud_collision || byte_1C844F)
+      {
+          int cor_x, cor_y, cor_z;
+          ubyte colkp;
+
+          cor_x = cor_swp_x + cor_swp_inc_x;
+          cor_y = cor_swp_y + cor_swp_inc_y;
+          cor_z = cor_swp_z + cor_swp_inc_z;
+
+          if ((step & 1) != 0)
+              colkp = 4;
+          else
+              colkp = 2;
+          draw_mapcoord_line_col(cor_swp_x, 8 * cor_swp_y, cor_swp_z,
+            cor_x, 8 * cor_y, cor_z, colour_lookup[colkp]);
+          colkp = 0;
+          draw_mapcoord_line_col(cor_swp_x, 0, cor_swp_z,
+            cor_x, 0, cor_z, colour_lookup[colkp]);
+      }
+      cor_swp_x += cor_swp_inc_x;
+      cor_swp_y += cor_swp_inc_y;
+      cor_swp_z += cor_swp_inc_z;
+    }
+
+    if ((flags == 0x01) && delta_angle >> 8 != p_me->U.UPerson.Angle )
+        change_person_angle(p_me, ((delta_angle + 128) & 0x7FF) >> 8);
+
+    return distance;
 }
 
 TbBool can_i_enter_vehicle(struct Thing *p_me, struct Thing *p_vehicle)
@@ -1403,7 +1650,7 @@ void set_person_persuaded(struct Thing *p_person, struct Thing *p_attacker, usho
 
     p_person->Flag |= TngF_Unkn40000000 | TngF_Unkn0004;
     p_person->Owner = p_attacker->ThingOffset;
-    p_person->Flag &= ~(TngF_Unkn00800000|TngF_DangerFlee|TngF_Unkn00020000|TngF_TriggerUse|TngF_Unkn0080);
+    p_person->Flag &= ~(TngF_Unkn00800000|TngF_DangerFlee|TngF_Unkn00020000|TngF_TriggerUse|TngF_PersKeepPost);
 
     set_person_animmode_walk(p_person);
     p_person->U.UPerson.ComTimer = -1;
@@ -1433,7 +1680,7 @@ void set_person_persuaded(struct Thing *p_person, struct Thing *p_attacker, usho
     p_person->State = PerSt_BEING_PERSUADED;
     {
         ushort group;
-        group = p_person->U.UPerson.Group & 0x1F;
+        group = p_person->U.UPerson.Group & PEOPLE_GROUPS_INDEX_MASK;
         group_actions[group].Persuaded++;
     }
     if (!in_network_game && (p_attacker->Flag & TngF_PlayerAgent) &&
@@ -1578,13 +1825,200 @@ struct Thing *new_sim_person(int x, int y, int z, ubyte subtype)
     return p_person;
 }
 
+void should_i_get_item(struct Thing *p_person, struct SimpleThing *p_sthing)
+{
+    asm volatile ("call ASM_should_i_get_item\n"
+        : : "a" (p_person), "d" (p_sthing));
+}
+
+ThingIdx check_for_other_people_on_tile(int x, int y, int z,
+  short tile_x, short tile_z, struct Thing *p_person)
+{
+    ThingIdx thing;
+    ThingIdx found;
+    uint k;
+
+    thing = get_mapwho_thing_index(tile_x, tile_z);
+    k = 0;
+    while (thing != 0)
+    {
+        if (thing <= 0)
+        {
+            struct SimpleThing *p_sthing;
+
+            p_sthing = &sthings[thing];
+            if (p_sthing->Type == SmTT_DROPPED_ITEM)
+            {
+                if ((p_person->Flag & TngF_Persuaded) != 0)
+                    should_i_get_item(p_person, p_sthing);
+
+                {
+                    int tdy;
+
+                    tdy = PRCCOORD_TO_MAPCOORD(p_sthing->Y - y);
+                    if ((tdy < 25) && (tdy > -25))
+                    {
+                        int tdx, tdz, dist, radsum;
+
+                        tdx = PRCCOORD_TO_MAPCOORD(p_sthing->X - x);
+                        tdz = PRCCOORD_TO_MAPCOORD(p_sthing->Z - z);
+                        dist = map_distance_deltas_fast(tdx, tdy, tdz);
+                        radsum = p_sthing->Radius + p_person->Radius;
+                        if (dist < radsum)
+                        {
+                            p_person->Flag |= TngF_Unkn08000000;
+                            p_person->U.UPerson.StandOnThing = p_sthing->ThingOffset;
+                        }
+                    }
+                }
+            }
+            else if (p_sthing->Type == SmTT_STATIC)
+            {
+                if ((found == 0) && (p_sthing->SubType != 1) &&
+                  (p_person->U.UPerson.BumpCount < 2))
+                {
+                    int tdy;
+
+                    tdy = PRCCOORD_TO_MAPCOORD(p_sthing->Y - y);
+                    if ((tdy < 25) && (tdy > -25))
+                    {
+                        int tdx, tdz, dist, rad;
+
+                        tdx = PRCCOORD_TO_MAPCOORD(p_sthing->X - x);
+                        tdz = PRCCOORD_TO_MAPCOORD(p_sthing->Z - z);
+                        dist = map_distance_deltas_fast(tdx, tdy, tdz);
+                        rad = static_radii[p_sthing->StartFrame - 999] / 2;
+                        if (rad != 0)
+                        {
+                            int radsum;
+                            radsum = rad + p_person->Radius;
+                            if (dist < radsum)
+                                found = p_sthing->ThingOffset;
+                        }
+                    }
+                }
+            }
+            thing = p_sthing->Next;
+        }
+        else
+        {
+            struct Thing *p_thing;
+
+            p_thing = &things[thing];
+            if (p_thing->Type == TT_PERSON)
+            {
+                if (((p_thing->Flag & (TngF_Destroyed | TngF_PlayerAgent)) == 0) &&
+                  ((p_person->Flag & TngF_Persuaded) == (p_thing->Flag & TngF_Persuaded)) &&
+                  (p_person->State != PerSt_WANDER) &&
+                  ((p_person->Flag & TngF_PlayerAgent) == 0) &&
+                  (p_thing != p_person) &&
+                  (p_thing->State != PerSt_DEAD) &&
+                  (found == 0))
+                {
+                    int tdy;
+
+                    tdy = PRCCOORD_TO_MAPCOORD(p_thing->Y - y);
+                    if ((tdy < 25) && (tdy > -25))
+                    {
+                        int tdx, tdz, dist, radsum;
+
+                        tdx = PRCCOORD_TO_MAPCOORD(p_thing->X - x);
+                        tdz = PRCCOORD_TO_MAPCOORD(p_thing->Z - z);
+                        dist = 2 * map_distance_deltas_fast(tdx, tdy, tdz);
+                        radsum = p_thing->Radius + p_person->Radius;
+                        if ((dist < radsum) &&
+                          (((p_person->Flag & TngF_Persuaded) == 0) || (p_person >= p_thing)))
+                        {
+                            ubyte bump;
+
+                            bump = p_person->U.UPerson.BumpMode;
+                            if (bump == 0)
+                                bump = p_person->U.UPerson.Angle;
+                            bump++;
+                            p_thing->U.UPerson.BumpMode = bump;
+                            found = p_thing->ThingOffset;
+                        }
+                    }
+                }
+            }
+            else if (p_thing->Type == TT_VEHICLE)
+            {
+                if (p_thing->SubType != VehOM_CLAWTANK)
+                {
+                    int tdy;
+
+                    tdy = PRCCOORD_TO_MAPCOORD(p_thing->Y - y);
+                    if ((tdy < 25) && (tdy > -25))
+                    {
+                        int tdx, tdz, dist, radsum;
+
+                        tdx = PRCCOORD_TO_MAPCOORD(p_thing->X - x);
+                        tdz = PRCCOORD_TO_MAPCOORD(p_thing->Z - z);
+                        dist = map_distance_deltas_fast(tdx, tdy, tdz);
+                        radsum = p_person->Radius + (p_thing->Radius - (p_thing->Radius >> 2));
+                        if (dist < radsum)
+                        {
+                            p_person->Flag &= ~(TngF_Unkn08000000|TngF_Unkn02000000);
+                            p_person->U.UPerson.StandOnThing = p_thing->ThingOffset;
+                            p_person->Flag |= TngF_Unkn01000000;
+                            if (!can_i_enter_vehicle(p_person, p_thing))
+                                found = p_thing->ThingOffset;
+                        }
+                    }
+                }
+            }
+            thing = p_thing->Next;
+        }
+        k++;
+        if (k >= MAX_THINGS_ON_TILE) {
+            bad_mapwho_tl_x = tile_x;
+            bad_mapwho_tl_z = tile_z;
+            break;
+        }
+    }
+
+    return found;
+}
+
 short check_for_other_people(int x, int y, int z, struct Thing *p_person)
 {
-    short ret;
-    asm volatile (
-      "call ASM_check_for_other_people\n"
-        : "=r" (ret) : "a" (x), "d" (y), "b" (z), "c" (p_person));
-    return ret;
+    short tile_x_center, tile_z_center;
+    short dx, dz;
+    ThingIdx found;
+
+    p_person->Flag &= ~(TngF_StandOnVehicle | TngF_Unkn08000000);
+    found = 0;
+
+    if ((x < 0) || (x >= 0x800000) || (z < 0) || (z >= 0x800000))
+        return 1;
+
+    tile_x_center = MAPCOORD_TO_TILE(PRCCOORD_TO_MAPCOORD(x));
+    tile_z_center = MAPCOORD_TO_TILE(PRCCOORD_TO_MAPCOORD(z));
+
+    for (dx = -1; dx <= 1; dx++)
+    {
+        short cur_tile_x;
+
+        cur_tile_x = tile_x_center + dx;
+        if ((cur_tile_x <= 0) || (cur_tile_x >= MAP_TILE_WIDTH))
+            continue;
+
+        for (dz = -1; dz <= 1; dz++)
+        {
+            short cur_tile_z;
+            ThingIdx found_on_tl;
+
+            cur_tile_z = tile_z_center + dz;
+            if ((cur_tile_z <= 0) || (cur_tile_z >= MAP_TILE_HEIGHT))
+                continue;
+
+            found_on_tl = check_for_other_people_on_tile(x, y, z,
+              cur_tile_x, cur_tile_z, p_person);
+            if (found_on_tl != 0)
+                found = found_on_tl;
+        }
+    }
+    return found;
 }
 
 void check_persons_target(struct Thing *p_person)
@@ -1980,6 +2414,15 @@ void person_init_drop_special(struct Thing *p_person, ThingIdx item)
         : : "a" (p_person), "d" (item));
 }
 
+int build_tank_path(struct Thing *p_thing, int x, int z)
+{
+    int ret;
+    asm volatile (
+      "call ASM_build_tank_path\n"
+        : "=r" (ret) : "a" (p_thing), "d" (x), "b" (z));
+    return ret;
+}
+
 int start_goto_vehicle(struct Thing *p_vehicle, int x, int z)
 {
     int ret;
@@ -2017,6 +2460,28 @@ void set_person_animmode_run(struct Thing *p_person)
     p_person->StartTimer1 = 48;
     p_person->Flag2 |= TgF2_Unkn00080000;
     p_person->Speed = calc_person_speed(p_person);
+}
+
+void set_xz_for_tri(struct SingleObjectFace3 *p_face, int *x, int *z)
+{
+#if 0
+    asm volatile (
+      "call ASM_set_xz_for_tri\n"
+        :  : "a" (p_face), "d" (x), "b" (z));
+    return;
+#endif
+    struct SingleObject *p_obj;
+    struct SinglePoint *p_pt1;
+    struct SinglePoint *p_pt0;
+    struct SinglePoint *p_pt2;
+
+    p_obj = &game_objects[p_face->Object];
+    p_pt1 = &game_object_points[p_face->PointNo[1]];
+    p_pt0 = &game_object_points[p_face->PointNo[0]];
+    p_pt2 = &game_object_points[p_face->PointNo[2]];
+
+    *x = p_obj->MapX + (p_pt1->X + p_pt0->X + p_pt2->X) / 3;
+    *z = p_obj->MapZ + (p_pt1->Z + p_pt0->Z + p_pt2->Z) / 3;
 }
 
 ushort build_navigate_path(struct Thing *p_thing, int x, int z, int face)
@@ -3532,7 +3997,7 @@ void init_recoil(struct Thing *p_person, short vx, short vy, short vz, ushort ty
     asm volatile (
       "push %4\n"
       "call ASM_init_recoil\n"
-        :  : "a" (p_person), "d" (vx), "b" (vy), "c" (vz), "g" (type));
+        :  : "a" (p_person), "d" (vx), "b" (vy), "c" (vz), "g" ((u32)type));
 }
 
 void person_update_kill_stats(struct Thing *p_attacker, struct Thing *p_victim)
@@ -4643,7 +5108,10 @@ void alert_peeps_on_mapwho_tile(short tile_x, short tile_z,
         }
         k++;
         if (k >= STHINGS_LIMIT+THINGS_LIMIT) {
-            LOGERR("Infinite loop in mapwho things list");
+            LOGERR("Infinite loop in mapwho (%d,%d) things list",
+              (int)tile_x, (int)tile_z);
+            bad_mapwho_tl_x = tile_x;
+            bad_mapwho_tl_z = tile_z;
             break;
         }
     }
@@ -4677,10 +5145,6 @@ void alert_peeps(int cor_x, int cor_y, int cor_z, struct Thing *p_madman)
 
 void person_attempt_to_leave_ferry(struct Thing *p_person)
 {
-#if 0
-    asm volatile ("call ASM_person_attempt_to_leave_ferry\n"
-        : : "a" (p_person));
-#endif
     struct Command *p_cmd;
     struct Thing *p_vehicle;
     int radius_sqr;
@@ -4689,14 +5153,11 @@ void person_attempt_to_leave_ferry(struct Thing *p_person)
     p_cmd = &game_commands[p_person->U.UPerson.ComCur];
     radius_sqr = (p_cmd->Arg1 << 6) * (p_cmd->Arg1 << 6);
     p_vehicle = &things[p_person->U.UPerson.Vehicle];
-    func_6fd1c(PRCCOORD_TO_MAPCOORD(p_person->X),
-      PRCCOORD_TO_MAPCOORD(p_person->Y),
-      PRCCOORD_TO_MAPCOORD(p_person->Z),
-      p_cmd->X, p_cmd->Y, p_cmd->Z, colour_lookup[ColLU_RED]);
-    func_6fd1c(PRCCOORD_TO_MAPCOORD(p_vehicle->X),
-      PRCCOORD_TO_MAPCOORD(p_vehicle->Y),
-      PRCCOORD_TO_MAPCOORD(p_vehicle->Z),
-      p_cmd->X, p_cmd->Y, p_cmd->Z, colour_lookup[ColLU_BLUE]);
+    //TODO do not draw from thing state update
+    enlist_hud_draw_line_from_thing_ptr_to_mapcoord(p_person,
+      p_cmd->X, p_cmd->Y, p_cmd->Z, 0, ColLU_RED);
+    enlist_hud_draw_line_from_thing_ptr_to_mapcoord(p_vehicle,
+      p_cmd->X, p_cmd->Y, p_cmd->Z, 0, ColLU_BLUE);
 
     if ((p_vehicle->U.UVehicle.LeisurePlace == 0) || (p_vehicle->Speed != 0)) {
         return;
@@ -5716,10 +6177,323 @@ void process_danger(struct Thing *p_person)
         : : "a" (p_person));
 }
 
+void peep_return_to_point(struct Thing *p_person)
+{
+    asm volatile ("call ASM_peep_return_to_point\n"
+        : : "a" (p_person));
+}
+
 void person_kill_target2(struct Thing *p_person)
 {
-    asm volatile ("call ASM_person_kill_target2\n"
-        : : "a" (p_person));
+    struct Thing *p_target;
+    int wep_range;
+
+    if (((gameturn + p_person->ThingOffset) & 0x7F) == 0)
+    {
+        ushort rnd;
+        rnd = LbRandomAnyShort();
+        // Only police taunt their target with a speech sample while attacking.
+        if (p_person->SubType == SubTT_PERS_POLICE) {
+            play_dist_speech(p_person, 54 + (rnd % 3), 0x7Fu, 0x40u, 100, 0, 3);
+        }
+    }
+    if ((p_person->Flag & TngF_ShootAtPos) != 0)
+    {
+        p_person->Flag &= ~TngF_ShootAtPos;
+    }
+
+    p_target = &things[p_person->U.UPerson.Target2];
+    if (p_person->State == PerSt_PROTECT_PERSON)
+    {
+        struct Thing *p_prottng;
+
+        // A bodyguard currently protecting someone usually keeps attacking
+        // its own target2, but may instead take over the protected person's
+        // target, effectively delegating target selection to the protectee.
+        p_prottng = &things[p_person->GotoThingIndex];
+        if ((p_prottng->Flag2 & TgF2_IgnoreEnemies) != 0)
+        {
+            p_person->U.UPerson.Target2 = 0;
+            p_person->PTarget = NULL;
+            p_prottng->Flag2 |= TgF2_IgnoreEnemies;
+            return;
+        }
+        if ((p_prottng->Flag & TngF_PersSupShld) != 0)
+        {
+            p_person->U.UPerson.Target2 = 0;
+            p_person->PTarget = NULL;
+            p_prottng->Flag |= TngF_Unkn00200000|TngF_PersSupShld;
+            return;
+        }
+        if ((abs(p_person->U.UPerson.Mood) < 32) &&
+          (p_prottng->PTarget != NULL) &&
+          (p_prottng->U.UPerson.WeaponTurn != 0))
+        {
+            p_person->U.UPerson.Target2 = p_prottng->PTarget->ThingOffset;
+            p_person->PTarget = p_prottng->PTarget;
+        }
+    }
+    if ((p_person->U.UPerson.EffectiveGroup == p_target->U.UPerson.EffectiveGroup) ||
+      (p_person->Flag2 & TgF2_IgnoreEnemies) != 0)
+    {
+        p_person->U.UPerson.Target2 = 0;
+        return;
+    }
+
+    ushort bkp_State;
+    short bkp_GotoThingIndex;
+    TbBool person_in_ground_veh;
+    TbBool target_within_range;
+
+    person_in_ground_veh = false;
+    bkp_State = p_person->State;
+    bkp_GotoThingIndex = p_person->GotoThingIndex;
+
+    p_person->GotoThingIndex = p_person->U.UPerson.Target2;
+    wep_range = get_weapon_range(p_person);
+    if ((p_person->Flag & TngF_InVehicle) != 0)
+    {
+        struct Thing *p_vehicle;
+        p_vehicle = &things[p_person->U.UPerson.Vehicle];
+        if (p_vehicle->SubType == SubTT_VEH_GROUND)
+        {
+            person_in_ground_veh = true;
+            // only the driver gets to steer the vehicle towards the target
+            if ((p_vehicle->U.UVehicle.PassengerHead == p_person->ThingOffset) &&
+              ((gameturn + p_person->ThingOffset) & 0x7F) == 0) {
+                start_goto_vehicle(p_vehicle, p_target->X >> 8, p_target->Z >> 8);
+            }
+        }
+    }
+    if ((p_person->U.UPerson.Flag3 & PrsF3_Unkn01) != 0)
+    {
+        ushort grp;
+        ushort brain_lv;
+
+        grp = p_target->U.UPerson.EffectiveGroup & 0x1F;
+        if (((gameturn & 0xFF) != 0) && (group_actions[grp].Storming <= 5))
+        {
+            p_person->Flag &= ~TngF_Unkn0004;
+        }
+        else
+        {
+            p_person->U.UPerson.Flag3 &= ~(PrsF3_Unkn02|PrsF3_Unkn01);
+            p_person->U.UPerson.Flag3 |= PrsF3_Unkn02;
+            brain_lv = person_mod_brain_level(p_person);
+            if ((LbRandomAnyShort() & 3) < brain_lv + 1)
+                set_person_animmode_run(p_person);
+            if ((p_target->Flag & TngF_PlayerAgent) != 0)
+                ingame.fld_unkC8B = 1;
+        }
+    }
+    if ((p_person->U.UPerson.Flag3 & PrsF3_Unkn02) != 0)
+    {
+        p_person->Flag |= TngF_Unkn0004;
+    }
+
+    int target_dist_sq;
+
+    if ((((p_person->Flag & TngF_PlayerAgent) != 0) && ((p_person->U.UPerson.Flag3 & PrsF3_Unkn08) == 0))
+      || person_in_ground_veh || ((p_person->U.UPerson.Flag3 & PrsF3_Unkn01) != 0))
+    {
+        int dx, dy;
+
+        dx = (p_person->X - p_target->X) >> 8;
+        dy = (p_person->Z - p_target->Z) >> 8;
+        target_dist_sq = dy * dy + dx * dx;
+        if ((wep_range * wep_range < target_dist_sq) &&
+          ((p_person->Flag & TngF_Unkn00800000) == 0))
+        {
+            p_person->U.UPerson.Target2 = 0;
+            p_person->State = bkp_State;
+            p_person->GotoThingIndex = bkp_GotoThingIndex;
+            if ((p_person->Flag & TngF_PersKeepPost) != 0)
+                peep_return_to_point(p_person);
+            return;
+        }
+    }
+    else
+    {
+        struct Thing *p_vehicle;
+
+        p_vehicle = &things[p_person->U.UPerson.Vehicle];
+        target_dist_sq = 0;
+        if (((p_person->Flag & TngF_InVehicle) == 0) ||
+          (p_vehicle->U.UVehicle.PassengerHead == p_person->ThingOffset))
+        {
+            //TODO separate drawing from state update
+            if (p_person->U.UPerson.Target2 != p_person->GotoThingIndex) {
+                draw_map_flat_circle(p_person->X >> 8,
+                  p_person->Y >> 8, p_person->Z >> 8, 320, colour_lookup[0]);
+            }
+            target_dist_sq = person_goto_person_nav(p_person);
+        }
+        if ((p_person->U.UPerson.Within) && ((p_person->Flag2 & TgF2_Unkn0080) != 0))
+        {
+            p_person->Flag2 &= ~TgF2_Unkn0080;
+            p_person->U.UPerson.Target2 = 0;
+            p_person->State = bkp_State;
+            p_person->GotoThingIndex = bkp_GotoThingIndex;
+            if ((p_person->Flag & TngF_PersKeepPost) != 0)
+                peep_return_to_point(p_person);
+            return;
+        }
+    }
+    if ((p_person->Flag & TngF_Destroyed) != 0) {
+        return;
+    }
+
+    target_within_range = false;
+    if ((target_dist_sq != 0) && (wep_range * wep_range > target_dist_sq))
+        target_within_range = true;
+    else
+        p_person->Flag &= ~TngF_TriggerUse;
+
+    if (target_within_range && (p_person->U.UPerson.WeaponTurn <= 1) &&
+      (p_target->State != PerSt_DIEING) && ((p_target->Flag & TngF_Destroyed) == 0))
+    {
+        wep_range = get_weapon_range(p_person);
+        target_dist_sq = can_i_see_thing(p_person, p_target, wep_range * wep_range, 1u);
+        if (target_dist_sq > 0)
+        {
+            p_person->Flag &= ~(TngF_Unkn00200000|TngF_TriggerUse|TngF_PersSupShld);
+            p_person->Flag |= TngF_TriggerUse;
+            if ((p_person->Flag & TngF_InVehicle) != 0) {
+                struct Thing *p_vehicle;
+                p_vehicle = &things[p_person->U.UPerson.Vehicle];
+                p_vehicle->Flag |= TngF_Unkn01000000;
+            }
+            if ((p_person->U.UPerson.Flag3 & PrsF3_Unkn10) != 0) {
+                ushort grp;
+                grp = p_target->U.UPerson.EffectiveGroup & 0x1F;
+                group_actions[grp].Storming |= GrpAF_UnderAttack;
+                p_person->U.UPerson.Flag3 &= ~PrsF3_Unkn10;
+            }
+            if ((p_person->Flag & TngF_PlayerAgent) == 0) {
+                short range;
+                range = p_person->U.UPerson.ComRange + 2;
+                if (range > 20)
+                    range = 20;
+                p_person->U.UPerson.ComRange = range;
+            }
+        }
+        else
+        {
+            target_within_range = false;
+            p_person->Flag &= ~TngF_TriggerUse;
+        }
+
+        if ((p_person->Flag & TngF_PlayerAgent) != 0)
+        {
+          if (!target_within_range && ((gameturn & 0xF) == 0))
+            p_person->U.UPerson.Target2 = 0;
+        }
+        else if (((p_person->U.UPerson.Flag3 & PrsF3_Unkn40) != 0) ||
+          (!target_within_range && (p_person->U.UPerson.Flag3 & PrsF3_Unkn01) == 0))
+        {
+            if ((p_person->U.UPerson.Flag3 & PrsF3_Unkn02) != 0)
+            {
+                short range;
+                range = p_person->U.UPerson.ComRange - 2;
+                if (range < 2)
+                    range = 2;
+                p_person->U.UPerson.ComRange = range;
+            }
+            else
+            {
+                ushort path;
+                short pc;
+
+                path = p_person->U.UPerson.PathIndex;
+                pc = my_paths[path].Flag - p_person->PathOffset;
+                if ((pc == 2) || (pc == 3 && (gameturn & 7) == 0))
+                {
+                    ushort grp;
+                    p_person->U.UPerson.Flag3 |= PrsF3_Unkn01;
+                    grp = p_target->U.UPerson.EffectiveGroup & 0x1F;
+                    group_actions[grp].Storming++;
+                    p_person->Flag |= TngF_Unkn0004;
+                    set_person_animmode_walk(p_person);
+                }
+                else
+                {
+                    short range;
+                    range = p_person->U.UPerson.ComRange - 2;
+                    if (range < 2)
+                        range = 2;
+                    p_person->U.UPerson.ComRange = range;
+                }
+            }
+        }
+    }
+
+    if (p_person->State == PerSt_NONE) {
+        p_person->Flag &= ~TngF_TriggerUse;
+    }
+
+    if (((p_target->Flag & TngF_Destroyed) == 0) &&
+      ((p_person->Flag2 & (TgF2_Unkn00020000|TgF2_Unkn0040)) == 0) &&
+      ((3 * wep_range * wep_range >= target_dist_sq) || (bkp_State == PerSt_KILL_PERSON))) {
+        if ((p_person->Flag & TngF_Destroyed) == 0)
+            p_person->State = bkp_State;
+        p_person->GotoThingIndex = bkp_GotoThingIndex;
+        return;
+    }
+    if ((p_person->U.UPerson.Flag3 & (PrsF3_Unkn02|PrsF3_Unkn01)) != 0)
+    {
+        ushort grp;
+        p_person->U.UPerson.Flag3 &= ~(PrsF3_Unkn02|PrsF3_Unkn01);
+        grp = p_target->U.UPerson.EffectiveGroup & 0x1F;
+        group_actions[grp].Storming--;
+    }
+
+    p_target = NULL;
+    p_person->Flag2 &= ~TgF2_Unkn0040;
+    p_person->U.UPerson.Target2 = 0;
+
+    // We are giving up on Target2: if the person was mid-kill-mission on
+    // its PTarget, keep chasing it unless that target has since been destroyed.
+    // Otherwise, fall back to whatever target was being pursued before this
+    // kill-mission started (OldTarget).
+    if (bkp_State == PerSt_KILL_PERSON)
+    {
+        p_target = p_person->PTarget;
+        if (p_target != NULL)
+        {
+            if ((p_target->Flag & TngF_Destroyed) != 0) {
+                bkp_State = PerSt_NONE;
+                p_person->State = PerSt_NONE;
+            }
+        }
+    }
+    if (bkp_State != PerSt_KILL_PERSON)
+    {
+        struct Thing *p_ntarget;
+
+        p_ntarget = NULL;
+        if (p_person->OldTarget != 0)
+            p_ntarget = &things[p_person->OldTarget];
+        p_person->PTarget = p_ntarget;
+    }
+
+    p_person->Flag &= ~TngF_TriggerUse;
+    remove_path(p_person);
+
+    if (((p_person->Flag & TngF_PlayerAgent) == 0) &&
+      (p_person->U.UPerson.ComCur != 0))
+    {
+        if ((p_person->Flag & TngF_PersKeepPost) != 0) {
+            peep_return_to_point(p_person);
+            return;
+        }
+        person_init_command(p_person, PerSt_DROP_ITEM);
+    }
+    else
+    {
+        if ((p_person->Flag & TngF_Destroyed) == 0)
+            p_person->State = bkp_State;
+        p_person->GotoThingIndex = bkp_GotoThingIndex;
+    }
 }
 
 void person_wait(struct Thing *p_person)
@@ -5877,13 +6651,13 @@ void person_persuade_person(struct Thing *p_person)
 #endif
     struct Thing *p_target;
     int dist_sq;
-    short weapon_range;
+    short wep_range;
     TbBool reached_target;
 
     if (person_carries_weapon(p_person, WEP_PERSUADER2))
-        weapon_range = get_hand_weapon_range(p_person, WEP_PERSUADER2);
+        wep_range = get_hand_weapon_range(p_person, WEP_PERSUADER2);
     else
-        weapon_range = get_hand_weapon_range(p_person, WEP_PERSUADRTRN);
+        wep_range = get_hand_weapon_range(p_person, WEP_PERSUADRTRN);
 
     if (((p_person->Flag & (TngF_TriggerUse|TngF_WepCharging)) != 0) &&
       (p_person->U.UPerson.WeaponTimer > 5)) {
@@ -5905,7 +6679,7 @@ void person_persuade_person(struct Thing *p_person)
     dist_sq = person_goto_person_nav(p_person);
 
     reached_target = 0;
-    if ((dist_sq != 0) && (dist_sq < weapon_range * weapon_range))
+    if ((dist_sq != 0) && (dist_sq < wep_range * wep_range))
         reached_target = 1;
 
     if (reached_target)
@@ -6007,8 +6781,75 @@ void person_use_vehicle(struct Thing *p_person)
 
 void person_wait_vehicle(struct Thing *p_person)
 {
+#if 0
     asm volatile ("call ASM_person_wait_vehicle\n"
         : : "a" (p_person));
+#endif
+    struct Thing *p_vehicle;
+    TbBool next_cmd_is_goto;
+
+    p_vehicle = &things[p_person->U.UPerson.Vehicle];
+
+    next_cmd_is_goto = false;
+    if ((p_person->Flag & TngF_PlayerAgent) == 0)
+    {
+        struct Command *p_cmd;
+        short cmd;
+
+        cmd = p_person->U.UPerson.ComCur;
+        p_cmd = &game_commands[cmd];
+        while (1)
+        {
+            cmd = p_cmd->Next;
+            p_cmd = &game_commands[cmd];
+            if ((p_cmd->Flags & PCmdF_IsUntil) == 0)
+                break;
+        }
+
+        if (p_cmd->Type == PCmd_GO_TO_POINT)
+        {
+            next_cmd_is_goto = true;
+        }
+        else if (p_cmd->Type == PCmd_LOOP_COM)
+        {
+            struct Command *p_nxcmd;
+            p_nxcmd = &game_commands[p_cmd->OtherThing];
+            if (p_nxcmd->Type == PCmd_GO_TO_POINT) {
+                next_cmd_is_goto = true;
+            }
+        }
+    }
+    if (next_cmd_is_goto)
+    {
+        short cmd;
+
+        if ((p_vehicle->State == VehSt_UNKN_33)
+          || (p_vehicle->State == VehSt_NONE)
+          || (p_vehicle->State == VehSt_UNKN_3C)
+          || (p_vehicle->State == VehSt_UNKN_41)
+          || (p_vehicle->State == VehSt_FLY_LANDING))
+        {
+            cmd = p_person->U.UPerson.ComCur;
+            cmd = game_commands[cmd].Next;
+            p_person->U.UPerson.ComCur = cmd;
+            person_init_command(p_person, PCmd_FOLLOW_PERSON);
+        }
+    }
+    else
+    {
+        short cmd;
+
+        if ((p_vehicle->State == VehSt_PARKED_PARAL)
+          || (p_vehicle->State == VehSt_PARKED_PERPN)
+          || (p_vehicle->State == VehSt_NONE)
+          || (p_vehicle->State == VehSt_UNKN_41))
+        {
+            cmd = p_person->U.UPerson.ComCur;
+            cmd = game_commands[cmd].Next;
+            p_person->U.UPerson.ComCur = cmd;
+            person_init_command(p_person, PCmd_SUPPORT_PERSON);
+        }
+    }
 }
 
 void person_destroy_building(struct Thing *p_person)
@@ -6050,10 +6891,10 @@ void person_destroy_building(struct Thing *p_person)
     if (in_range && (p_person->U.UPerson.WeaponTurn == 0) && ((p_target->Flag & TngF_Destroyed) == 0))
     {
         struct Thing *p_building;
-        int weapon_range;
-        weapon_range = get_weapon_range(p_person);
+        int wep_range;
+        wep_range = get_weapon_range(p_person);
         p_building = &things[p_person->GotoThingIndex];
-        if (can_i_see_building(p_person, p_building, weapon_range * weapon_range, 1) <= 0)
+        if (can_i_see_building(p_person, p_building, wep_range * wep_range, 1) <= 0)
         {
             in_range = 0;
             p_person->Flag &= ~TngF_TriggerUse;
@@ -6115,12 +6956,135 @@ ubyte check_person_within(struct Command *p_cmd, int x, int z)
     return ret;
 }
 
+/** Finds a collision blocking move of a thing by given shift.
+ *
+ * Finds a collision vector within the given map element, which
+ * blocks the move of a person by the given speed vector (dx,dz).
+ *
+ * Also updates globals used for intelligent door handling.
+ *
+ * @return Returns index in `game_col_vects` of the blocking vector, 0 if
+ *     move is not blocked, or -1 if something is out of map range.
+ */
 short do_move_colide(struct Thing *p_person, int dx, int dz, struct MyMapElement *p_mapel)
 {
+    int tl_x, tl_z, tl_idx;
+    ushort cur_colv;
+    int iter;
+    int dx_full, dz_full, dx_half, dz_half;
+    int per_cor_x, per_cor_y_m8, per_cor_z;
     short ret;
-    asm volatile (
-      "call ASM_do_move_colide\n"
-        : "=r" (ret) : "a" (p_person), "d" (dx), "b" (dz), "c" (p_mapel));
+
+    tl_idx = p_mapel - game_my_big_map;
+    tl_z = tl_idx / MAP_TILE_WIDTH;
+    tl_x = tl_idx % MAP_TILE_WIDTH;
+    if ((tl_z >= MAP_TILE_HEIGHT) || (tl_x >= MAP_TILE_WIDTH))
+        return -1;
+
+    cur_colv = p_mapel->ColHead;
+    word_1AA394 = 0;
+    per_cor_x = PRCCOORD_TO_MAPCOORD(p_person->X);
+    per_cor_y_m8 = PRCCOORD_TO_YCOORD(p_person->Y);
+    per_cor_z = PRCCOORD_TO_MAPCOORD(p_person->Z);
+
+    if ((cur_colv != 0) && (debug_hud_collision))
+    {
+        int xc, zc;
+
+        xc = TILE_TO_MAPCOORD(tl_x, 128);
+        zc = TILE_TO_MAPCOORD(tl_z, 128);
+        draw_mapcoord_line_at_ground(xc, zc, per_cor_x, per_cor_z, 0x4F);
+        draw_mark_over_tile_with_number(tl_x, tl_z, -1, cur_colv);
+    }
+
+    ret = 0;
+    if (cur_colv == 0)
+        return ret;
+
+    //TODO half is usually less than full; investigate
+    dz_full = dz >> 8;
+    dx_full = dx >> 8;
+    dx_half = dx >> 7;
+    dz_half = dz >> 7;
+
+    for (iter = 0; iter < 30; iter++)
+    {
+        struct ColVectList *p_cvl;
+        struct ColVect *p_cv;
+
+        p_cvl = &game_col_vects_list[cur_colv];
+        p_cv = &game_col_vects[p_cvl->Vect];
+
+        if ((p_cvl->NextColList & 0x8000) != 0)
+            goto next_vect;
+
+        {
+            int dy;
+
+            dy = p_cv->Y1 - per_cor_y_m8;
+            if (dy < 0)
+                dy = -dy;
+            if (dy >= 0xD0)
+                goto next_vect;
+        }
+
+        if ((per_cor_x == p_cv->X1) && (per_cor_z == p_cv->Z1)) {
+            goto next_vect;
+        }
+        if ((per_cor_x == p_cv->X2) && (per_cor_z == p_cv->Z2)) {
+            goto next_vect;
+        }
+
+        if (!two4_line_intersection(p_cv->X1, p_cv->Z1, p_cv->X2, p_cv->Z2,
+              per_cor_x, per_cor_z, per_cor_x + dx_half, per_cor_z + dz_half)) {
+            goto next_vect;
+        }
+
+        word_1AA38E = cur_colv;
+        ret = p_cvl->Vect;
+
+        if ((p_cvl->Object >= 0) && (p_cv->Face < 0))
+        {
+            struct SingleObjectFace4 *p_face;
+
+            p_face = &game_object_faces4[-p_cv->Face];
+            if ((p_face->GFlags & FGFlg_Unkn10) != 0)
+            {
+                int pt2_x, pt2_z;
+                s32 cross;
+
+                if ((p_person->Flag2 & TgF2_InsideBuilding) != 0)
+                {
+                    pt2_x = per_cor_x + dx_half;
+                    pt2_z = per_cor_z + dz_half;
+                    cross = (pt2_z - p_cv->Z2) * (p_cv->X2 - p_cv->X1)
+                          - (pt2_x - p_cv->X2) * (p_cv->Z2 - p_cv->Z1);
+                    if (cross < 0)
+                        word_1AA394 = 1;
+                }
+                else if (two4_line_intersection(p_cv->X1, p_cv->Z1, p_cv->X2, p_cv->Z2,
+                  per_cor_x, per_cor_z, per_cor_x + dx_full, per_cor_z + dz_full))
+                {
+                    pt2_x = PRCCOORD_TO_MAPCOORD(p_person->X) + dx_half;
+                    pt2_z = PRCCOORD_TO_MAPCOORD(p_person->Z) + dz_half;
+                    cross = (p_cv->X2 - p_cv->X1) * (pt2_z - p_cv->Z2)
+                          - (p_cv->Z2 - p_cv->Z1) * (pt2_x - p_cv->X2);
+                    word_1AA394 = (cross < 0) ? 1 : -1;
+                }
+                word_1AA392 = ret;
+                word_1AA390 = cur_colv;
+            }
+        }
+
+        if ((ret != 0) && (word_1AA392 != 0) && (ret != word_1AA392))
+            break;
+
+    next_vect:
+        cur_colv = p_cvl->NextColList & 0x7FFF;
+        if (cur_colv == 0)
+            break;
+    }
+
     return ret;
 }
 
@@ -6269,12 +7233,6 @@ void set_thing_height_on_ground_mesh(struct Thing *p_person, int x, int z)
 
 short person_move(struct Thing *p_person)
 {
-#if 0
-    short ret;
-    asm volatile ("call ASM_person_move\n"
-        : "=r" (ret) : "a" (p_person));
-    return ret;
-#endif
     int speed_x, speed_z;
     int x, y, z;
     short colvect;
@@ -6446,7 +7404,7 @@ short person_move(struct Thing *p_person)
     }
 
     if (debug_hud_collision || byte_1C844F) {
-        draw_line_transformed_at_ground(PRCCOORD_TO_MAPCOORD(p_person->X), PRCCOORD_TO_MAPCOORD(p_person->Z),
+        draw_mapcoord_line_at_ground(PRCCOORD_TO_MAPCOORD(p_person->X), PRCCOORD_TO_MAPCOORD(p_person->Z),
           PRCCOORD_TO_MAPCOORD(p_person->X) + PRCCOORD_TO_MAPCOORD(2 * speed_x),
           PRCCOORD_TO_MAPCOORD(p_person->Z) + PRCCOORD_TO_MAPCOORD(2 * speed_z),
           0xE6u);
@@ -6597,8 +7555,9 @@ void person_burning(struct Thing *p_person)
         : : "a" (p_person));
     return;
 #endif
-    p_person->U.UPerson.Brightness = 32;
-    apply_super_quick_light(p_person->X >> 8, p_person->Z >> 8, 16 + (LbRandomAnyShort() & 0xF));
+    p_person->U.UPerson.Brightness = PALETTE_FADE_LEVELS / 2;
+    apply_super_quick_light(PRCCOORD_TO_MAPCOORD(p_person->X),
+      PRCCOORD_TO_MAPCOORD(p_person->Z), 16 + (LbRandomAnyShort() & 0xF));
 
     if (((gameturn + p_person->ThingOffset) & 0xF) == 0)
     {
@@ -6667,20 +7626,127 @@ void person_burning(struct Thing *p_person)
 
 void person_being_persuaded(struct Thing *p_person)
 {
+#if 0
     asm volatile ("call ASM_person_being_persuaded\n"
         : : "a" (p_person));
+    return;
+#endif
+    ushort nxframe;
+
+    p_person->Timer1 -= fifties_per_gameturn;
+    if (p_person->Timer1 < 0)
+    {
+        p_person->Timer1 = p_person->StartTimer1;
+        nxframe = frame[p_person->Frame].Next;
+
+        if ((frame[nxframe].Flags & 0x01) != 0)
+        {
+            p_person->State = PerSt_WAIT;
+            p_person->Flag &= ~(TngF_Persuaded | TngF_Unkn40000000);
+            p_person->Flag |= TngF_Persuaded;
+            reset_person_frame(p_person);
+        }
+        else
+        {
+            p_person->Frame = nxframe;
+        }
+    }
 }
 
 void process_wander_and_fly(struct Thing *p_person, struct Thing *p_vehicle)
 {
+#if 0
     asm volatile ("call ASM_process_wander_and_fly\n"
         : : "a" (p_person), "d" (p_vehicle));
+#endif
+    int cor_base_x, cor_base_z;
+    int cor_nxt_x, cor_nxt_z;
+    int i;
+    ushort angl;
+
+    if (p_vehicle->State != VehSt_PARKED_PARAL &&
+      p_vehicle->State != VehSt_NONE &&
+      p_vehicle->State != VehSt_FLY_LANDING)
+    {
+        short timer;
+
+        timer = p_person->U.UPerson.Timer2;
+        p_person->U.UPerson.Timer2--;
+        if ((timer >= 0) && p_vehicle->State != VehSt_UNKN_41)
+            return;
+    }
+
+    angl = LbRandomAnyShort() & LbFPMath_AngleMask;
+    cor_base_z = PRCCOORD_TO_MAPCOORD(p_person->Z);
+    cor_base_x = PRCCOORD_TO_MAPCOORD(p_person->X);
+
+    for (i = 0; i < 8; i++)
+    {
+        cor_nxt_x = cor_base_x + (lbSinTable[angl + LbFPMath_PI/2] >> 4);
+        cor_nxt_z = cor_base_z + (lbSinTable[angl] >> 4);
+        //TODO avoid running into buildings as well?
+        if (cor_nxt_x >= TILE_TO_MAPCOORD(1,0)/2 &&
+          cor_nxt_x < MAP_COORD_WIDTH - TILE_TO_MAPCOORD(1,0)/2)
+            if (cor_nxt_z >= TILE_TO_MAPCOORD(1,0)/2 &&
+              cor_nxt_z < MAP_COORD_HEIGHT - TILE_TO_MAPCOORD(1,0)/2)
+                break;
+        angl = (angl + LbFPMath_PI/4) & LbFPMath_AngleMask;
+    }
+    if (i < 8)
+    {
+        start_goto_vehicle(p_vehicle, cor_nxt_x, cor_nxt_z);
+        p_person->U.UPerson.Timer2 = 1500;
+    }
+}
+
+void unkn_update_thing_to_light(ushort light_id, struct Thing *p_thing, ubyte a3)
+{
+#if 0
+    asm volatile ("call ASM_unkn_update_thing_to_light\n"
+        : : "a" (light_id), "d" (p_thing), "b" (a3));
+    return;
+#endif
+    struct FullLight *p_fulight;
+    int dx, dz;
+    short len1, len2;
+
+    p_fulight = &game_full_lights[light_id];
+    dx = p_fulight->X - PRCCOORD_TO_MAPCOORD(p_thing->X);
+    dz = p_fulight->Z - PRCCOORD_TO_MAPCOORD(p_thing->Z);
+    len1 = arctan(dx, -dz) + 4;
+    len2 = LbSqrL(dz * dz + dx * dx);
+    p_thing->U.UPerson.Shadows[a3 + 0] = len1 >> 3;
+    p_thing->U.UPerson.Shadows[a3 + 1] = len2 >> 3;
 }
 
 void process_lighting_unkn1(struct Thing *p_person)
 {
+#if 0
     asm volatile ("call ASM_process_lighting_unkn1\n"
         : : "a" (p_person));
+    return;
+#endif
+    struct MyMapElement *p_mapel;
+    MapCoord cor_x, cor_z;
+    ushort qlight;
+
+    if ((p_person->Flag & TngF_Destroyed) != 0)
+        return;
+
+    p_person->U.UPerson.Shadows[0] = 0;
+    p_person->U.UPerson.Shadows[1] = 0;
+    p_person->U.UPerson.Shadows[2] = 0;
+    p_person->U.UPerson.Shadows[3] = 0;
+
+    cor_x = PRCCOORD_TO_MAPCOORD(p_person->X);
+    cor_z = PRCCOORD_TO_MAPCOORD(p_person->Z);
+    p_mapel = &game_my_big_map[MAP_TILE_WIDTH * MAPCOORD_TO_TILE(cor_z) + MAPCOORD_TO_TILE(cor_x)];
+
+    qlight = get_brightest_quick_light(p_mapel->Shade);
+
+    if (qlight != 0) {
+        unkn_update_thing_to_light(quick_light_to_full_light(qlight), p_person, 0);
+    }
 }
 
 void person_find_next_state(struct Thing *p_person)
@@ -6739,13 +7805,8 @@ void people_intel(ubyte flag)
 
 void process_person(struct Thing *p_person)
 {
-#if 0
-    asm volatile ("call ASM_process_person\n"
-        : : "a" (p_person));
-    return;
-#endif
-    struct MyMapElement *p_mapel;
     short state;
+    ushort ccol;
 
     if ( (p_person->Flag & TngF_PlayerAgent) != 0 && (p_person->Flag2 & TgF2_Unkn10000000) != 0 )
     {
@@ -6761,8 +7822,8 @@ void process_person(struct Thing *p_person)
         }
     }
     p_person->Flag2 &= ~TgF2_Unkn8000;
-    p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (p_person->Z >> 16) + (p_person->X >> 16)];
-    if (((p_person->Flag2 & TgF2_InsideBuilding) != 0) && (p_mapel->ColumnHead == 0))
+    ccol = get_mapel_col_column_head(p_person->X >> 16, p_person->Z >> 16);
+    if (((p_person->Flag2 & TgF2_InsideBuilding) != 0) && (ccol == 0))
         p_person->Flag2 &= ~TgF2_InsideBuilding;
 
     if ( ((gameturn + p_person->ThingOffset) & 0x7F) == 0)
@@ -6782,8 +7843,10 @@ void process_person(struct Thing *p_person)
         {
             short pstng_x, pstng_y, pstng_z;
             make_peep_protect_peep(p_person, &things[p_person->Owner]);
+            //TODO separate drawing from state update
             get_thing_position_mapcoords(&pstng_x, &pstng_y, &pstng_z, p_person->ThingOffset);
-            draw_map_flat_circle(pstng_x, pstng_y, pstng_z, 200, colour_lookup[ColLU_WHITE]);
+            enlist_hud_draw_mapcoord_flat_circle(pstng_x, pstng_y, pstng_z,
+              200, 0, 1, colour_lookup[ColLU_WHITE]);
         }
     }
     if ((p_person->Flag2 & TgF2_Unkn0020) != 0)
@@ -6938,7 +8001,8 @@ void process_person(struct Thing *p_person)
     else
         process_weapon(p_person);
 
-    if ((debug_hud_collision == 1) && (p_person->Y != 0))
+    //TODO separate drawing from state update
+    if ((debug_hud_collision) && (p_person->Y != 0))
     {
         char locstr[150];
         short pstng_x, pstng_y, pstng_z;
@@ -6969,7 +8033,9 @@ void process_person(struct Thing *p_person)
               break;
         case PerSt_GOTO_POINT:
               person_goto_point(p_person);
-              if ((p_person->State == 0) && ((p_person->U.UPerson.Flag3 & PrsF3_Unkn04) != 0) && ((p_person->Flag & TngF_SelectedAgent) == 0))
+              if ((p_person->State == 0) &&
+                ((p_person->U.UPerson.Flag3 & PrsF3_Unkn04) != 0) &&
+                ((p_person->Flag & TngF_SelectedAgent) == 0))
               {
                   p_person->State = PerSt_PROTECT_PERSON;
                   person_protect_update_follow_distance(p_person, p_person->GotoThingIndex);

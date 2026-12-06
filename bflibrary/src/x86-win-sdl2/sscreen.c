@@ -627,6 +627,9 @@ TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width,
 #endif
 
     lbScreenInitialised = true;
+    // Apply stored capture state to the window; the window may be reused
+    // from previous mode, so the grab is updated either way
+    LbMouseChangeCapture(lbMouseCapture);
     if (lbUseOpenGLWindow) {
         LOGSYNC("mode %dx%d setup succeeded (OpenGL present path)",
           (int)mdWidth, (int)mdHeight);

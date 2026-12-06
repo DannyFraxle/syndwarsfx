@@ -27,7 +27,6 @@
 #include "drawtext.h"
 #include "engincam.h"
 #include "engincolour.h"
-#include "enginfexpl.h"
 #include "enginlights.h"
 
 #include "bat.h"
@@ -54,6 +53,7 @@
 #include "building.h"
 #include "pepgroup.h"
 #include "thing.h"
+#include "thing_expld.h"
 #include "tngcolisn.h"
 #include "vehicle.h"
 #include "vehtraffic.h"
@@ -74,6 +74,10 @@ struct BillboardNBreakout {
 
 TbBool level_deep_fix = false;
 
+ushort game_level_unique_id = 0;
+ubyte game_level_unkn1[40];
+ubyte game_level_unkn2[40];
+
 ulong stored_g3d_next_object;
 ulong stored_g3d_next_object_face3;
 ulong stored_g3d_next_object_face4;
@@ -86,6 +90,10 @@ ulong stored_global3d_inuse;
 
 extern struct QuickLoad quick_load_pc[19];
 
+/** Quick load MAD file helper array.
+ *
+ * Entries here must match `mem_game[]` entries.
+ */
 struct QuickLoad quick_load_pc[] = {
   {NULL,				(void **)&game_my_big_map,	18, 16384},
   {&next_floor_texture,	(void **)&game_textures,		18, 800},
@@ -108,10 +116,17 @@ struct QuickLoad quick_load_pc[] = {
   {NULL,				NULL,				 0, 0},
 };
 
+struct LevelMisc *game_level_miscs = NULL;
+
+struct Objective *game_used_lvl_objectives = NULL;
 ushort next_used_lvl_objective = 1;
 
-extern uint dword_177790;
-extern struct BillboardNBreakout map_bnb;
+struct UnknBezEdit *bezier_pts = NULL;
+ushort next_bezier_pt = 1;
+
+ushort unkn3de_len = 0;
+
+struct BillboardNBreakout map_bnb;
 
 void debug_level(const char *text, int player)
 {
@@ -133,7 +148,7 @@ void global_3d_store(int action)
     if (action == 2)
     {
         if (stored_global3d_inuse)
-            draw_text(100, 120, " GLOBAL 3d STORED ->INUSE", colour_lookup[ColLU_RED]);
+            draw_simple_text(100, 120, " GLOBAL 3d STORED ->INUSE", colour_lookup[ColLU_RED]);
     }
     else if (action == 1)
     {
@@ -260,7 +275,7 @@ ulong load_level_pc_handle(TbFileHandle lev_fh)
             p_thing->LinkParent = loc_thing.LinkParent;
             p_thing->LinkChild = loc_thing.LinkChild;
             // We have limited amount of group definitions
-            if (p_thing->U.UObject.Group >= PEOPLE_GROUPS_COUNT)
+            if (p_thing->U.UObject.Group >= PEOPLE_GROUPS_LIMIT)
                 p_thing->U.UObject.Group = 0;
             // All relevant thing types must have the values below at same position
             p_thing->U.UObject.EffectiveGroup = p_thing->U.UObject.Group;
@@ -318,7 +333,6 @@ ulong load_level_pc_handle(TbFileHandle lev_fh)
                     LbFileRead(lev_fh, &local_mats[matx], sizeof(struct M33));
                     p_thing->U.UVehicle.MatrixIndex = matx;
                 }
-                byte_1C83D1 = 0;
 
                 n = next_normal;
                 snobj = copy_prim_obj_to_game_object(PRCCOORD_TO_MAPCOORD(p_thing->X), PRCCOORD_TO_MAPCOORD(p_thing->Z),
@@ -389,7 +403,7 @@ ulong load_level_pc_handle(TbFileHandle lev_fh)
     }
     for (i = 0; i < 8; i++)
     {
-        if (level_def.PlayableGroups[i] >= PEOPLE_GROUPS_COUNT)
+        if (level_def.PlayableGroups[i] >= PEOPLE_GROUPS_LIMIT)
             level_def.PlayableGroups[i] = 0;
     }
     if (fmtver >= 3)
@@ -397,7 +411,7 @@ ulong load_level_pc_handle(TbFileHandle lev_fh)
         LbFileRead(lev_fh, engine_mem_alloc_ptr + engine_mem_alloc_size - 1320 - 33, 1320);
         LbFileRead(lev_fh, war_flags, 32 * sizeof(struct WarFlag));
     }
-    for (k = 0; k < PEOPLE_GROUPS_COUNT; k++)
+    for (k = 0; k < PEOPLE_GROUPS_LIMIT; k++)
     {
         for (i = 0; i < 8; i++)
         {
@@ -642,7 +656,7 @@ short find_group_which_looks_like_human_player(TbBool strict)
     short n_partial;
 
     n_partial = 0;
-    for (group = 0; group < PEOPLE_GROUPS_COUNT; group++)
+    for (group = 0; group < PEOPLE_GROUPS_LIMIT; group++)
     {
         int n_all, n_agents, n_zealots, n_punks;
 
@@ -902,7 +916,7 @@ TbResult level_misc_verify_mgun(struct LevelMisc *p_lvmsc)
     s32 bkp_engn_xc, bkp_engn_yc, bkp_engn_zc;
     ThingIdx mgun;
 
-    if ((p_lvmsc->Group < 0) || (p_lvmsc->Group >= PEOPLE_GROUPS_COUNT))
+    if ((p_lvmsc->Group < 0) || (p_lvmsc->Group >= PEOPLE_GROUPS_LIMIT))
         return Lb_FAIL;
     if ((p_lvmsc->Weapon < 1) || (p_lvmsc->Weapon >= WEP_TYPES_COUNT))
         return Lb_FAIL;
@@ -1090,7 +1104,6 @@ void load_level_pc(short level, short missi, ubyte reload)
         int i;
 
         word_1C8446 = 1;
-        word_176E38 = 0;
 
         fmtver = load_level_pc_handle(lev_fh);
 
@@ -1143,6 +1156,11 @@ void fix_map_outranged_properties(void)
                   (int)texture, (int)tile_x, (int)tile_y);
                 p_mapel->Texture &= 0xC000;
                 p_mapel->Texture |= texture % next_floor_texture;
+            }
+            if (((tile_y == 0) || (tile_x == 0)) && (p_mapel->Ambient != 0)) {
+                LOGSYNC("Non-zero ambient light %d used in border mapel at %d,%d",
+                  (int)p_mapel->Ambient, (int)tile_x, (int)tile_y);
+                p_mapel->Ambient = 0;
             }
         }
     }
@@ -1465,6 +1483,54 @@ void load_map_dat_pc_handle(TbFileHandle fh)
       num_sthings, num_things, next_traffic_node, next_light_command, next_bezier_pt);
 }
 
+void save_mad_pc_handle(TbFileHandle mad_fh)
+{
+    u32 fmtver;
+    ushort tmp;
+    int i;
+
+    assert(sizeof(struct MyMapElement) == 18);
+
+    fmtver = 1;
+    LbFileWrite(mad_fh, &fmtver, sizeof(u32));
+
+    // Store amounts of quick_load array items
+    for (i = 0; quick_load_pc[i].Size != 0; i++)
+    {
+        ushort *p_numb;
+        p_numb = quick_load_pc[i].Numb;
+        if (p_numb != NULL) {
+            LbFileWrite(mad_fh, p_numb, sizeof(ushort));
+        }
+    }
+
+    // Save the quick_load items
+    for (i = 0; quick_load_pc[i].Size != 0; i++)
+    {
+        int entsize, nentries;
+        ushort *p_numb;
+
+        p_numb = quick_load_pc[i].Numb;
+        if (p_numb != NULL) {
+            entsize = quick_load_pc[i].Size;
+            nentries = quick_load_pc[i].Extra + *p_numb;
+        } else {
+            nentries = quick_load_pc[i].Size;
+            entsize = quick_load_pc[i].Extra;
+        }
+
+        LbFileWrite(mad_fh, *quick_load_pc[i].Ptr, nentries * entsize);
+        tmp = 0;
+        LbFileWrite(mad_fh, &tmp, sizeof(ushort));
+    }
+
+    LbFileWrite(mad_fh, &selected_triangulation_no, sizeof(selected_triangulation_no));
+    LbFileWrite(mad_fh, &triangulation_initied, sizeof(triangulation_initied));
+    LbFileWrite(mad_fh, triangulation, sizeof(struct Triangulation) * 4);
+
+    //TODO finish the save implementation
+}
+
 void load_mad_pc_buffer(ubyte *mad_ptr, long rdsize)
 {
     short shut_h;
@@ -1509,6 +1575,8 @@ void load_mad_pc_buffer(ubyte *mad_ptr, long rdsize)
     for (i = 1; i < 17; i++)
     {
         ushort *p_numb;
+
+        assert(quick_load_pc[i].Ptr == mem_game[i].BufferPtr);
         p_numb = quick_load_pc[i].Numb;
         mem_game[i].N = quick_load_pc[i].Extra + *p_numb;
     }
@@ -1674,10 +1742,6 @@ TbResult load_map_mad(ushort mapno)
 
 void load_map_bnb(ushort mapno)
 {
-#if 0
-    asm volatile ("call ASM_load_map_bnb\n"
-        : : "a" (mapno));
-#endif
     char locstr[DISKPATH_SIZE];
     PathInfo *pinfo;
     TbFileHandle fh;
@@ -1697,13 +1761,11 @@ void load_map_bnb(ushort mapno)
         map_bnb.field_1 = 0;
         map_bnb.field_2 = 0;
         map_bnb.field_3 = 0;
-        dword_177790 = 0;
     }
     else
     {
         LbFileRead(fh, &map_bnb, 4);
         LbFileClose(fh);
-        dword_177790 = 2;
     }
     Amin = map_bnb.field_0;
     if (map_bnb.field_0 >= map_bnb.field_2)
@@ -1726,14 +1788,13 @@ TbResult load_mad_pc(ushort mapno)
     TbResult ret;
 
     ingame.Flags |= GamF_Unkn00010000;
-    init_free_explode_faces();
+    init_object_explode_faces();
     if (mapno != 0) {
         load_map_bnb(mapno);
         ret = load_map_mad(mapno);
     } else {
         ret = Lb_OK;
     }
-    sub_73C64("", 1);
     return ret;
 }
 

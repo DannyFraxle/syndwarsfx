@@ -192,7 +192,7 @@ void enlist_draw_frame_graphic(int x, int y, int z, ushort frame,
     int scr_depth;
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        y += waft_table[render_anim_turn & 0x1F] >> 3;
+        y += waft_between_turns(render_anim_turn) >> 3;
 
     transform_shpoint(&sp, x, 8 * y - 8 * engn_yc, z);
 
@@ -220,7 +220,7 @@ void enlist_draw_frame_graphic_scale(int x, int y, int z, ushort frame,
     int scr_depth;
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        y += waft_table[render_anim_turn & 0x1F] >> 3;
+        y += waft_between_turns(render_anim_turn) >> 3;
 
     transform_shpoint(&sp, x, 8 * y - 8 * engn_yc, z);
 
@@ -337,7 +337,7 @@ void enlist_draw_fire_flames(ushort flame_beg)
         cor_dz = p_flame->z - engn_zc;
 
         if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-            cor_dy += waft_table[render_anim_turn & 0x1F];
+            cor_dy += waft_between_turns(render_anim_turn);
 
         transform_shpoint(&sp, cor_dx, cor_dy - 8 * engn_yc, cor_dz);
 
@@ -488,7 +488,7 @@ void enlist_draw_number(int x, int y, int z, short scr_dx, short scr_dy,
     int scr_depth;
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        y += waft_table[render_anim_turn & 0x1F] >> 3;
+        y += waft_between_turns(render_anim_turn) >> 3;
 
     transform_shpoint(&sp, x, 8 * y - 8 * engn_yc, z);
 
@@ -519,7 +519,7 @@ void enlist_draw_text(int x, int y, int z, short scr_dx, short scr_dy,
     int scr_depth;
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        y += waft_table[render_anim_turn & 0x1F] >> 3;
+        y += waft_between_turns(render_anim_turn) >> 3;
 
     transform_shpoint(&sp, x, 8 * y - 8 * engn_yc, z);
 
@@ -601,7 +601,7 @@ struct SingleObjectFace4 *build_polygon_slice(short x1, short y1,
     }
 
     p_face4->ExCol = col;
-    p_face4->Flags = 15;
+    p_face4->Flags = RendVec_mode15;
 
     if (flag == 0) // First slice
     {
@@ -709,7 +709,7 @@ void build_polygon_circle_2d(int x1, int y1, int r1, int r2,
             break;
         }
 
-        p_face4->Flags = 17;
+        p_face4->Flags = RendVec_mode17;
         p_face4->PointNo[0] = pt4 + 2;
         p_face4->PointNo[1] = pt4 + 1;
         p_face4->PointNo[2] = pt3;
@@ -741,7 +741,7 @@ void build_polygon_circle_2d(int x1, int y1, int r1, int r2,
     next_screen_point = pt4;
 }
 
-void build_polygon_circle(int x1, int y1, int z1, int r1, int r2, int flag,
+void build_polygon_circle(int cor_x, int cor_y, int cor_z, int r1, int r2, int flag,
   struct SingleFloorTexture *p_tex, int col, int bright1, int bright2)
 {
     int pp_X, pp_Y;
@@ -749,9 +749,9 @@ void build_polygon_circle(int x1, int y1, int z1, int r1, int r2, int flag,
 
     {
         struct EnginePoint ep;
-        ep.X3d = x1 - engn_xc;
-        ep.Z3d = z1 - engn_zc;
-        ep.Y3d = 8 * y1 - (engn_yc >> 3);
+        ep.X3d = cor_x - engn_xc;
+        ep.Z3d = cor_z - engn_zc;
+        ep.Y3d = 8 * cor_y; // subtracted within transform_point(): - 8 * engn_yc;
         ep.Flags = 0;
         transform_point(&ep);
 
@@ -764,7 +764,8 @@ void build_polygon_circle(int x1, int y1, int z1, int r1, int r2, int flag,
       p_tex, col, bright1, bright2, bckt);
 }
 
-struct SingleObjectFace4 *build_glare(short x1, short y1, short z1, short r1)
+struct SingleObjectFace4 *build_glare(short cor_x, short cor_y_m8, short cor_z,
+  short r1)
 {
     struct EnginePoint ep;
     struct SpecialPoint *p_scrpoint;
@@ -783,9 +784,9 @@ struct SingleObjectFace4 *build_glare(short x1, short y1, short z1, short r1)
     if (hwr_glare_flag_pos < hwr_glare_flag_n)
         glare_siren = hwr_glare_flag_seq[hwr_glare_flag_pos++];
 
-    ep.X3d = x1 - engn_xc;
-    ep.Z3d = z1 - engn_zc;
-    ep.Y3d = y1 - (engn_yc >> 3);
+    ep.X3d = cor_x - engn_xc;
+    ep.Z3d = cor_z - engn_zc;
+    ep.Y3d = cor_y_m8; // subtracted within transform_point(): - 8 * engn_yc;
     ep.Flags = 0;
     transform_point(&ep);
 
@@ -807,9 +808,9 @@ struct SingleObjectFace4 *build_glare(short x1, short y1, short z1, short r1)
      * can draw it as an additive glow billboard (its SW screen-space face is
      * suppressed under FX3D). On-screen only — we reach here past the cull. */
     if (hwr_glare_count < HWR_GLARE_MAX) {
-        hwr_glare_list[hwr_glare_count].x = x1;
-        hwr_glare_list[hwr_glare_count].y = y1;
-        hwr_glare_list[hwr_glare_count].z = z1;
+        hwr_glare_list[hwr_glare_count].x = cor_x;
+        hwr_glare_list[hwr_glare_count].y = cor_y_m8;
+        hwr_glare_list[hwr_glare_count].z = cor_z;
         hwr_glare_list[hwr_glare_count].r = r1;
         hwr_glare_list[hwr_glare_count].siren = glare_siren;
         hwr_glare_count++;
@@ -855,8 +856,8 @@ struct SingleObjectFace4 *build_glare(short x1, short y1, short z1, short r1)
     p_sftex->Page = 4;
 
     p_face4->Texture = sftex;
-    p_face4->Flags = 0x08 | 0x01;
-    p_face4->GFlags = FGFlg_Unkn01;
+    p_face4->Flags = RendVec_mode09;
+    p_face4->GFlags = FGFlg_TwoSided;
 
     return p_face4;
 }
@@ -918,9 +919,9 @@ void enlist_draw_wobble_line(int x1, int y1, int z1,
         }
         else if (step == 1)
         {
-            shift = ((zig_zag[(render_anim_turn + x1) & 0x1F] & 7) << 7) - 512;
+            shift = ((zig_zag[((render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + x1) & 0x1F] & 7) << 7) - 512;
             prc_cur_x1 = prc_cur_x2 + ((shift * overall_scale) >> 8);
-            shift = ((zig_zag[(render_anim_turn + y1) & 0x1F] & 7) << 7) - 512;
+            shift = ((zig_zag[((render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + y1) & 0x1F] & 7) << 7) - 512;
             prc_cur_y1 = prc_cur_y2 + ((shift * overall_scale) >> 8);
             shift = ((LbRandomPosShort() & 7) << 7) - 512;
             prc_cur_x2 = prc_x1 + ((shift * overall_scale) >> 8);
@@ -929,9 +930,9 @@ void enlist_draw_wobble_line(int x1, int y1, int z1,
         }
         else if (step == num_steps)
         {
-            shift = ((zig_zag[(render_anim_turn + x2) & 0x1F] & 7) << 7) - 512;
+            shift = ((zig_zag[((render_anim_turn >> RENDER_ANIM_TURN_SHIFT) + x2) & 0x1F] & 7) << 7) - 512;
             prc_cur_x2 = prc_x1 + ((shift * overall_scale) >> 8);
-            shift = ((zig_zag[(y2 + render_anim_turn) & 0x1F] & 7) << 7) - 512;
+            shift = ((zig_zag[(y2 + (render_anim_turn >> RENDER_ANIM_TURN_SHIFT)) & 0x1F] & 7) << 7) - 512;
             prc_cur_y2 = prc_y1 + ((shift * overall_scale) >> 8);
         }
 
@@ -1043,8 +1044,9 @@ void enlist_draw_bang_wobble_line(ushort shrapnel_beg)
     }
 }
 
-void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
-  int depth_shift, int itime, short ofs_x, short ofs_y, TbPixel colour)
+void enlist_draw_laser(int cor1_x, int cor1_y, int cor1_z,
+  int cor2_x, int cor2_y, int cor2_z, int depth_shift,
+  int itime, short ofs_x, short ofs_y, TbPixel colour)
 {
     struct EnginePoint ep1, ep2;
     int scr_x, scr_y, scr_depth;
@@ -1054,9 +1056,9 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
     ubyte flg;
 
     ep1.Flags = 0;
-    ep1.X3d = x1 - engn_xc;
-    ep1.Z3d = z1 - engn_zc;
-    ep1.Y3d = 8 * y1 - (engn_yc >> 3);
+    ep1.X3d = cor1_x - engn_xc;
+    ep1.Z3d = cor1_z - engn_zc;
+    ep1.Y3d = 8 * cor1_y; // subtracted within transform_point(): - 8 * engn_yc;
     transform_point(&ep1);
 
     scr_x = ep1.pp.X << 8;
@@ -1067,9 +1069,9 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
     scr_y += (ofs_y * overall_scale) >> 1;
 
     ep2.Flags = 0;
-    ep2.X3d = x2 - engn_xc;
-    ep2.Z3d = z2 - engn_zc;
-    ep2.Y3d = 8 * y2 - (engn_yc >> 3);
+    ep2.X3d = cor2_x - engn_xc;
+    ep2.Z3d = cor2_z - engn_zc;
+    ep2.Y3d = 8 * cor2_y; // subtracted within transform_point(): - 8 * engn_yc;
     transform_point(&ep2);
 
     if ((ep2.Flags & ep1.Flags & 0xF) != 0)
@@ -1092,17 +1094,17 @@ void enlist_draw_laser(int x1, int y1, int z1, int x2, int y2, int z2,
       ep2.pp.X, ep2.pp.Y, ep2.Z3d, 1);
     /* FX3D first-person: the same beam between its real world endpoints
      * (world=2: drawn only in that view, where everything screen-space above
-     * is in the wrong place). (x1,y1,z1) is the shooter's feet. The muzzle
+     * is in the wrong place). (cor1_x,cor1_y,cor1_z) is the shooter's feet. The muzzle
      * correction above is a screen offset (ofs * scale/512 pixels); keep its
      * sideways part, turned back into world units (4 per offset unit), but
      * not its height: the sprite art puts the gun wherever it reads best from
      * above, so the renderer lifts the start to [fpv] muzzle_height instead. */
     {
         int mx, mz;
-        mx = x1 + ((ofs_x * 4 * dword_176D14) >> 16);
-        mz = z1 - ((ofs_x * 4 * dword_176D10) >> 16);
-        hwr_capture_beam(2, colour, 2, mx, 8 * y1 - 8 * engn_yc, mz,
-          x2, 8 * y2 - 8 * engn_yc, z2, 1);
+        mx = cor1_x + ((ofs_x * 4 * transf_vec_yaw_z) >> 16);
+        mz = cor1_z - ((ofs_x * 4 * transf_vec_yaw_x) >> 16);
+        hwr_capture_beam(2, colour, 2, mx, 8 * cor1_y - 8 * engn_yc, mz,
+          cor2_x, 8 * cor2_y - 8 * engn_yc, cor2_z, 1);
     }
 
     scr_dy = (ep2.pp.Y << 8) - scr_y;
@@ -1268,7 +1270,7 @@ int object_face_get_visible_max_depth(short pt1, short pt2, short pt3, short pt4
     if ((flags_all & 0xF) != 0)
         return SHRT_MIN - 1;
 
-    if (((gflags & FGFlg_Unkn01) == 0) && (p_specpt3 != NULL)) {
+    if (((gflags & FGFlg_TwoSided) == 0) && (p_specpt3 != NULL)) {
         if (triangle_not_visible(p_specpt1, p_specpt2, p_specpt3))
             return SHRT_MIN - 1;
     }

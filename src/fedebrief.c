@@ -23,11 +23,11 @@
 #include "bfutility.h"
 #include <string.h>
 
-#include "campaign.h"
 #include "display.h"
 #include "febrief.h"
 #include "fecryo.h"
 #include "femain.h"
+#include "feresearch.h"
 #include "guiboxes.h"
 #include "guitext.h"
 #include "game_options.h"
@@ -54,8 +54,8 @@ struct ScreenBox debrief_people_box = {0};
 // Shared boxes
 extern struct ScreenTextBox world_city_info_box;
 
-extern ushort word_1C4846[8];
-extern ushort word_1C4856[8];
+ushort word_1C4846[8];
+ushort word_1C4856[8];
 
 void show_debrief_screen(void)
 {
@@ -202,13 +202,12 @@ void draw_mission_stats_vals_static(struct ScreenBox *box,
 void snprint_concat_comma_separated_weapons_list(char *out, ushort outlen, ulong weapons)
 {
     WeaponType wtype;
-    ushort strid;
-    ushort pos;
 
     wtype = WEP_TYPES_COUNT;
     while (1)
     {
-        struct Campaign *p_campgn;
+        const char *text;
+        ushort pos;
 
         wtype = weapons_prev_weapon(weapons, wtype);
         if (wtype == WEP_NULL)
@@ -217,14 +216,13 @@ void snprint_concat_comma_separated_weapons_list(char *out, ushort outlen, ulong
         if (strlen(out) > outlen - 4u)
             break;
 
-        p_campgn = &campaigns[background_type];
-        strid = p_campgn->WeaponsTextIdShift + wtype - 1;
+        text = weapon_full_name(wtype);
 
         pos = strlen(out);
         if (pos == 0)
-            snprintf(out, outlen, "%s", gui_strings[strid]);
+            snprintf(out, outlen, "%s", text);
         else
-            snprintf(out + pos, outlen - pos, ", %s", gui_strings[strid]);
+            snprintf(out + pos, outlen - pos, ", %s", text);
     }
 }
 
@@ -344,7 +342,7 @@ void draw_mission_stats_vals_dynamic(struct ScreenBox *box,
 
 void debrief_report_fill(struct DebriefReport *p_rep)
 {
-    p_rep->RefNo = byte_1C4AA3;
+    p_rep->RefNo = open_ref;
     p_rep->BriefNo = open_brief;
     p_rep->Status = ingame.MissionStatus;
     p_rep->Income = (ingame.Credits + ingame.Expenditure) - ingame.CashAtStart;
@@ -537,7 +535,7 @@ void draw_mission_mp_players_names_column(struct ScreenBox *box,
     used_num = 1;
     for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++)
     {
-        k = byte_1C5C28[plyr];
+        k = net_player_teams[plyr];
         word_1C4856[k] = 0;
     }
 
@@ -547,12 +545,12 @@ void draw_mission_mp_players_names_column(struct ScreenBox *box,
     {
         int textw;
 
-        if (unkn2_names[plyr][0] == '\0')
+        if (net_player_names[plyr][0] == '\0')
             continue;
 
         word_1C4846[plyr] = stats_mp_count_net_players_agents_kills(plyr);
 
-        k = byte_1C5C28[plyr];
+        k = net_player_teams[plyr];
         if (k != 0)
             word_1C4856[k] += word_1C4846[plyr];
 
@@ -562,7 +560,7 @@ void draw_mission_mp_players_names_column(struct ScreenBox *box,
         draw_text_purple_list2(x1 - textw, y, text, 0);
         x2 = 140 + 40 * (used_num - 1);
         draw_text_purple_list2(x2 - textw, lnheight, text, 0);
-        text = unkn2_names[plyr];
+        text = net_player_names[plyr];
         draw_text_purple_list2(x3, y, text, 0);
         y += lnheight;
 
@@ -593,7 +591,7 @@ void draw_mission_mp_players_vals_column(struct ScreenBox *box,
         int textw;
         ushort plyr;
 
-        if (unkn2_names[i][0] == '\0')
+        if (net_player_names[i][0] == '\0')
             continue;
 
         x = 140;
@@ -602,7 +600,7 @@ void draw_mission_mp_players_vals_column(struct ScreenBox *box,
         p_mistat = &mission_status[plyr];
         for (k = 0; k < PLAYERS_LIMIT; k++)
         {
-            if (unkn2_names[k][0] == '\0')
+            if (net_player_names[k][0] == '\0')
                 continue;
 
             if (k == i)
@@ -622,7 +620,7 @@ void draw_mission_mp_players_vals_column(struct ScreenBox *box,
         textw = my_string_width(text);
         draw_text_purple_list2(x - textw, y, text, 0);
 
-        k = byte_1C5C28[i];
+        k = net_player_teams[i];
         if (k != 0)
         {
             x += 1;
@@ -646,7 +644,7 @@ void draw_mission_mp_players_vals_column(struct ScreenBox *box,
         ushort plyr;
         int n;
 
-        if (unkn2_names[i][0] == '\0')
+        if (net_player_names[i][0] == '\0')
             continue;
 
         plyr = (players[i].MyAgent[0]->U.UPerson.ComCur & 0x1C) >> 2;

@@ -43,9 +43,9 @@ extern int32_t        engn_xc, engn_yc, engn_zc, engn_cam_yaw;
 extern unsigned short overall_scale;
 /* Affine-projection factors, from engintrns.h, set every frame by the SW camera
  * setup. transform_shpoint() uses exactly these. */
-extern int32_t        dword_176D10, dword_176D14;   /* sin, cos of XZ rotation */
-extern int32_t        dword_176D18, dword_176D1C;   /* sin, cos of view pitch  */
-extern int32_t        dword_176D3C, dword_176D40;   /* screen centre x, y      */
+extern int32_t        transf_vec_yaw_x, transf_vec_yaw_z;   /* sin, cos of XZ rotation */
+extern int32_t        transf_vec_tlt_y, transf_vec_tlt_xz;   /* sin, cos of view pitch  */
+extern int32_t        transf_scr_center_x, transf_scr_center_y;   /* screen centre x, y      */
 /* Visible window radius in tiles, from enginzoom.h. */
 extern unsigned short render_area_a, render_area_b;
 /* Projection mode (5 = the game's default fake-perspective). */
@@ -56,6 +56,11 @@ extern int            engine_hwr_suppress_sprites;
  * animation phase identically to shpoint_compute_coord_y (lvdraw3d.c). Set
  * from gameturn every frame (game.c). */
 extern uint32_t       render_anim_turn;
+/* render_anim_turn is fixed point since upstream's render clock rework: the
+ * low RENDER_ANIM_TURN_SHIFT (8) bits hold the position within an animation
+ * turn (enginprops.h). The wobble tables are indexed by whole turns. */
+#define HWR_ANIM_TURN_SHIFT 8
+#define HWR_ANIM_TURN (render_anim_turn >> HWR_ANIM_TURN_SHIFT)
 /* Sine-like wobble lookup tables (32 entries each), from enginpeff.c.
  * waft_table:  small flat per-frame offset (Flags&0x40, e.g. rope sway).
  * waft_table2: spatial water wave terms (Flags&0x10). */
@@ -1997,9 +2002,9 @@ void hwr_sw_capture(void)
         snap_prev = snap;
 
     snap.xc = engn_xc; snap.yc = engn_yc; snap.zc = engn_zc;
-    snap.D10 = dword_176D10; snap.D14 = dword_176D14;
-    snap.D18 = dword_176D18; snap.D1C = dword_176D1C;
-    snap.D3C = dword_176D3C; snap.D40 = dword_176D40;
+    snap.D10 = transf_vec_yaw_x; snap.D14 = transf_vec_yaw_z;
+    snap.D18 = transf_vec_tlt_y; snap.D1C = transf_vec_tlt_xz;
+    snap.D3C = transf_scr_center_x; snap.D40 = transf_scr_center_y;
     snap.scale = overall_scale;
     snap.ra = render_area_a; snap.rb = render_area_b;
     snap.persp = game_perspective;
@@ -2468,7 +2473,7 @@ static float water_wobble_sum(uint32_t turn, int elcr_x, int elcr_z, int dvfacto
  * lerp; the first two terms are what actually animate. */
 static float water_wobble_raw(int elcr_x, int elcr_z)
 {
-    uint32_t turn = render_anim_turn;
+    uint32_t turn = HWR_ANIM_TURN;
     int dvfactor = 140 + ((bw_rotl32(0x5D3BA6C3, (uint8_t)(elcr_z >> 8)) ^
                             bw_rotr32(0xA7B4D8AC, (uint8_t)(elcr_x >> 8))) & 0x7F);
     float sc = water_wobble_sum(turn,          elcr_x, elcr_z, dvfactor);
@@ -2494,8 +2499,8 @@ static float corner_wave_y(int corner_gx, int corner_gz, int wx, int wz)
         return water_wobble_y(wx, wz);
     if (cme->Flags & 0x40) {
         /* Interpolated between turns for the same reason as the water wobble. */
-        float wc = (float)waft_table[render_anim_turn & 0x1F];
-        float wp = (float)waft_table[(render_anim_turn - 1u) & 0x1F];
+        float wc = (float)waft_table[HWR_ANIM_TURN & 0x1F];
+        float wp = (float)waft_table[(HWR_ANIM_TURN - 1u) & 0x1F];
         return wp + (wc - wp) * g_interp_alpha;
     }
     return 0.0f;
@@ -3132,8 +3137,8 @@ static int sw_get_camera(void *ctx, HwrCamera *out)
          * camera Y shift (moves floor+faces+sprites together) and interpolate it
          * between turns so it's smooth. Scale is tunable. */
         if (render_floor_flags & HWR_RENDFLR_WOBBLY) {
-            int ic = (int)(render_anim_turn & 0x1F);
-            int ip = (int)((render_anim_turn - 1) & 0x1F);
+            int ic = (int)(HWR_ANIM_TURN & 0x1F);
+            int ip = (int)((HWR_ANIM_TURN - 1) & 0x1F);
             float wc = (float)(waft_table[ic] >> 3);
             float wp = (float)(waft_table[ip] >> 3);
             float wob = wp + (wc - wp) * a;
@@ -4068,8 +4073,8 @@ static int sw_get_faces(void *ctx, HwrGeometryBatch *out)
          * Reproduce it here (interpolated) so flagged objects (e.g. floating
          * buildings) hover smoothly. Full waft value, matching the object path. */
         if ((obj->field_1C & 0x0100) != 0) {
-            int ic = (int)(render_anim_turn & 0x1F);
-            int ip = (int)((render_anim_turn - 1) & 0x1F);
+            int ic = (int)(HWR_ANIM_TURN & 0x1F);
+            int ip = (int)((HWR_ANIM_TURN - 1) & 0x1F);
             float a2 = g_interp_alpha;
             float wob;
             if (a2 < 0.0f) a2 = 0.0f;
@@ -6211,7 +6216,7 @@ static int sw_get_overlays(void *ctx, HwrOverlayQuad *out, int max)
             q->x[2] = w;    q->y[2] = h;
             q->x[3] = 0.0f; q->y[3] = h;
             q->r = 0.85f; q->g = 0.04f; q->b = 0.02f;
-            q->a = 0.28f * fpv_hit_flash;
+            q->a = hwr_lights_defaults().fpv_hit_flash * fpv_hit_flash;
             q->slot = -1;
         }
     }

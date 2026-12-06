@@ -25,6 +25,7 @@
 #pragma pack(1)
 
 struct SimpleThing;
+struct Thing;
 
 #pragma pack()
 
@@ -32,8 +33,16 @@ struct SimpleThing;
 extern "C" {
 #endif
 /******************************************************************************/
+extern u32 dont_bother_with_explode_faces;
+extern s32 expl_unkn_cor_x;
+extern s32 expl_unkn_cor_z;
 
+void init_object_explode_faces(void);
 void process_explode(void);
+void draw_explode(void);
+
+void thing_explode_faces(struct Thing *p_thing);
+void floor_explode_faces(short tile_x, short tile_z);
 
 /******************************************************************************/
 #ifdef __cplusplus

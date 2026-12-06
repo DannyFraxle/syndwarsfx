@@ -29,7 +29,10 @@
 #include "swlog.h"
 #include "util.h"
 /******************************************************************************/
-extern ubyte text_colours[15];
+const TbPixel text_colours[] = {
+  0x32, 0xF4, 0xB0, 0xAE, 0x57, 0xF7, 0xF6, 0xF5,
+  0xF8, 0xDA, 0x32, 0xAE, 0xAF, 0xB0, 0x32, 0x00,
+};
 
 ushort my_font_flags = MyFF_NONE;
 ubyte byte_197160 = 0;
@@ -42,6 +45,14 @@ ubyte my_char_to_upper(ubyte c)
 u32 my_str_len(const char *t)
 {
     return strlen(t);
+}
+
+void my_str_to_upper(char *t)
+{
+    while (*t != '\0') {
+        *t = fontchrtoupper(*t);
+        t++;
+    }
 }
 
 int font_word_length(const char *text)
@@ -563,6 +574,12 @@ ushort my_draw_text(short x, short y, const char *text, ushort startline)
         cur_line += 1;
     }
     return cur_line;
+}
+
+void my_preprocess_text(char *text)
+{
+    asm volatile ("call ASM_my_preprocess_text\n"
+        :  : "a" (text));
 }
 
 /******************************************************************************/

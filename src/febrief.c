@@ -18,6 +18,7 @@
 /******************************************************************************/
 #include "febrief.h"
 
+#include <assert.h>
 #include "bfkeybd.h"
 #include "bftext.h"
 #include "bfmath.h"
@@ -31,6 +32,7 @@
 #include "embedanim.h"
 #include "femail.h"
 #include "femain.h"
+#include "feworld.h"
 #include "game_data.h"
 #include "game_options.h"
 #include "guiboxes.h"
@@ -53,6 +55,7 @@
 short next_brief = 0;
 short old_mission_brief = 0;
 short open_brief = 0;
+ubyte open_ref = 0;
 
 struct ScreenTextBox brief_mission_text_box = {0};
 struct ScreenButton unkn1_ACCEPT_button = {0};
@@ -64,7 +67,7 @@ struct ScreenTextBox brief_netscan_box = {0};
 
 struct ScreenBox brief_graphical_box = {0};
 
-extern sbyte selected_netscan_objective;// = -1;
+sbyte selected_netscan_objective = -1;
 
 ubyte brief_state_city_selected = 0;
 ubyte brief_citymap_content = BriCtM_AUTO_SCANNER;
@@ -73,6 +76,10 @@ ubyte brief_citymap_content = BriCtM_AUTO_SCANNER;
  */
 long mail_num_active_cities = 0;
 
+char *mission_briefing_text = NULL;
+
+char brief_netscan_cost_text[20];
+
 long dword_1C47E0 = 0;
 ubyte byte_1C47E4 = 0;
 short word_1C47E6 = 0;
@@ -80,12 +87,36 @@ short word_1C47E8 = 0;
 
 /******************************************************************************/
 
-ubyte ac_brief_do_netscan_enhance(ubyte click);
-ubyte ac_show_brief_netscan_box(struct ScreenTextBox *box);
-ubyte accept_mission(ubyte click);
-ubyte do_unkn1_CANCEL(ubyte click);
-void ac_purple_unkn2_data_to_screen(void);
-void ac_SCANNER_data_to_screen(void);
+ubyte accept_mission(ubyte click)
+{
+#if 0
+    ubyte ret;
+    asm volatile ("call ASM_accept_mission\n"
+        : "=r" (ret) : "a" (click));
+    return ret;
+#endif
+    if (open_brief > 0)
+    {
+        change_screen = ChSCRT_WORLDMAP;
+        map_from_mission = 1;
+        old_mission_brief = open_brief;
+    }
+    return 1;
+}
+
+ubyte do_unkn1_CANCEL(ubyte click)
+{
+#if 0
+    ubyte ret;
+    asm volatile ("call ASM_do_unkn1_CANCEL\n"
+        : "=r" (ret) : "a" (click));
+    return ret;
+#endif
+    reload_background_flag = 1;
+    screentype = SCRT_99;
+    return 0;
+}
+
 void update_netscan_cost_button(ubyte city_id)
 {
     int k, max_width;
@@ -133,6 +164,8 @@ void reveal_netscan_objective(short nsobv)
 void brief_citymap_readd_scanner_signals(void)
 {
     struct NetscanObjective *p_nsobv;
+
+    assert(selected_netscan_objective >= 0);
 
     p_nsobv = &netscan_objectives[selected_netscan_objective];
     add_netscan_signal_to_scanner(p_nsobv, 1);
@@ -218,7 +251,7 @@ ubyte show_brief_netscan_box(struct ScreenTextBox *p_box)
                 }
                 if (selected_netscan_objective == nsobv)
                     lbDisplay.DrawFlags |= Lb_TEXT_ONE_COLOR;
-                draw_text_purple_list2(0, start_shift, netscan_text + p_nsobv->TextOffset, 0);
+                draw_text_purple_list2(0, start_shift, memload_netscan_text + p_nsobv->TextOffset, 0);
                 lbDisplay.DrawFlags = 0;
                 start_shift += ln_height * p_nsobv->TextLines;
                 if (start_shift + tx_height >= text_window_y2 - text_window_y1)
@@ -280,6 +313,8 @@ void count_selectable_cities(void)
     short city_id, last_city_id;
 
     mail_num_active_cities = 0;
+    last_city_id = -1;
+
     for (city_id = 0; city_id < num_cities; city_id++)
     {
         if (cities[city_id].Flags & CitF_Unkn01) {
@@ -297,19 +332,19 @@ void show_citymap_city_selection(struct ScreenBox *box)
     short city_id;
     short text_h;
     short dy;
-    ulong bufpos;
 
     text_h = my_char_height('A');
     dy = text_h + 4;
     for (city_id = 0; city_id < num_cities; city_id++)
     {
+        const char *text;
         if ((cities[city_id].Flags & CitF_Unkn01) == 0)
             continue;
 
         dy += text_h + 4;
         lbDisplay.DrawFlags |= 0x8000;
-        bufpos = cities[city_id].TextIndex[0];
-        draw_text_purple_list2(0, dy, (char*) &memload[bufpos], 0);
+        text = city_full_name(city_id);
+        draw_text_purple_list2(0, dy, text, 0);
         lbDisplay.DrawFlags &= ~0x8000;
     }
 }
@@ -518,7 +553,7 @@ ubyte show_citymap_box(struct ScreenBox *p_box)
             brief_citymap_content = BriCtM_AUTO_SCANNER;
         if (embanim_do_next_frame(AniSl_NETSCAN))
             brief_citymap_content = BriCtM_AUTO_SCANNER;
-        draw_flic_purple_list(ac_purple_unkn2_data_to_screen);
+        draw_flic_purple_list(purple_unkn2_data_to_screen);
     }
     else if (brief_state_city_selected)
     {
@@ -526,7 +561,7 @@ ubyte show_citymap_box(struct ScreenBox *p_box)
         {
             input_citymap_scanner(p_box);
         }
-        draw_flic_purple_list(ac_SCANNER_data_to_screen);
+        draw_flic_purple_list(SCANNER_data_to_screen);
         if (mail_num_active_cities != 1)
             draw_hotspot_purple_list(p_box->X + (p_box->Width >> 1), p_box->Y + (p_box->Height >> 1));
         if (mouse_move_over_box(p_box))
@@ -573,7 +608,6 @@ void brief_load_mission_info(void)
     char fname[FILENAME_MAX];
 
     set_heading_box_text(gui_strings[372]);
-    data_1c4aa2 = 0;
     brief_netscan_box.Lines = 0;
 
     if (open_brief != 0)

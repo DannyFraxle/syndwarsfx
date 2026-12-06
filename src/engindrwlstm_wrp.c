@@ -21,6 +21,8 @@
 #include "bfendian.h"
 #include "bfmath.h"
 #include "bfmemut.h"
+#include "bfpalette.h"
+#include "bfsprite.h"
 #include "bfutility.h"
 #include <assert.h>
 #include <limits.h>
@@ -55,6 +57,8 @@
 /******************************************************************************/
 #pragma pack(1)
 
+struct unkn_mech_struc4;
+
 struct BulStart {
     sbyte OffsetX;
     sbyte OffsetY;
@@ -62,17 +66,10 @@ struct BulStart {
 
 struct unkn_mech_struc4 { // sizeof=0x7A
     short thing;
-    ubyte field_2[33];
+    ubyte field_2;
+    struct unkn_mech_struc4 *field_3[8];
     short field_23;
-    int field_25;
-    int field_29;
-    int field_2D;
-    int field_31;
-    int field_35;
-    int field_39;
-    int field_3D;
-    int field_41;
-    int field_45;
+    struct M33 mat25;
     int angle_49;
     int angle_4D;
     int angle_51;
@@ -107,13 +104,13 @@ struct unkn_mech_struc3 { // sizeof=0x76
 /******************************************************************************/
 extern ubyte byte_176D49;
 
-extern long dword_176CAC;
-extern long dword_176CB0;
+s32 bang_wobble_line_timer = 0;
+short veh_plasma_sparks_timer = 0;
 u32 dword_152E4C = 0x3F69A093;
 
-extern struct BulStart bul_starts[4000];
-
-extern struct unkn_mech_struc3 *unkn_mech_arr3;
+/** Bullets/shots start point for each frame.
+ */
+struct BulStart bul_starts[4000];
 
 ubyte pers_shield_spr_vers[][5] = {
   {0, 1, 2, 0, 0,},
@@ -233,13 +230,13 @@ void draw_pers_e_graphic(struct Thing *p_thing,
     struct ShEnginePoint sp;
     int scr_depth;
     short br_inc;
-    short bri;
+    short brig;
 
-    bri = byte_152EF0[p_thing->SubType] + intensity;
+    brig = byte_152EF0[p_thing->SubType] + intensity;
     br_inc = person_shield_glow_brightness(p_thing);
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        cor_dy += waft_table[render_anim_turn & 0x1F] >> 3;
+        cor_dy += waft_between_turns(render_anim_turn) >> 3;
 
     transform_shpoint(&sp, cor_dx, 8 * cor_dy - 8 * engn_yc, cor_dz);
 
@@ -265,15 +262,15 @@ void draw_pers_e_graphic(struct Thing *p_thing,
         if ((ingame.Flags & GamF_ThermalView) != 0) {
             ushort frm;
             frm = nstart_ani[1066];
-            bri = 32;
+            brig = PALETTE_FADE_LEVELS / 2;
             draw_pers_frame_basic(p_thing, sp.X, sp.Y,
-              scr_depth, frm, bri);
+              scr_depth, frm, brig);
         }
     }
     else
     {
         draw_pers_frame_versioned(p_thing, sp.X, sp.Y,
-          scr_depth, frame, bri + br_inc);
+          scr_depth, frame, brig + br_inc);
     }
 
     if (br_inc > 0) {
@@ -326,25 +323,89 @@ void build_wobble_line(int x1, int y1, int z1,
 
 void draw_bang_wobble_line(struct SimpleThing *p_pow)
 {
-    if (dword_176CAC == 0)
+    if (bang_wobble_line_timer == 0)
         return;
 
     if ((dword_152E4C & 0xFF) <= 208)
         return;
 
-    dword_176CAC--;
+    bang_wobble_line_timer--;
 
     enlist_draw_bang_wobble_line(p_pow->U.UBang.shrapnel);
 }
 
-void build_laser(int x1, int y1, int z1, int x2, int y2, int z2,
-  int itime, struct Thing *p_owner, int colour)
+void calc_bul_offsets(void)
+{
+#if 0
+    asm volatile ("call ASM_calc_bul_offsets\n"
+        :  :  : "eax", "cc", "memory" );
+    return;
+#endif
+    int count;
+    int i;
+
+    count = (int)(nstart_ani_end - nstart_ani);
+
+    for (i = 0; i < (int)(sizeof(bul_starts)/sizeof(bul_starts[0])); i++)
+    {
+        bul_starts[i].OffsetX = 0;
+        bul_starts[i].OffsetY = 0;
+    }
+
+    for (i = 1; i < count - 1; i++)
+    {
+        ushort ani_idx;
+        ushort elem_idx;
+
+        if (i >= (int)(sizeof(bul_starts)/sizeof(bul_starts[0]))) {
+            break;
+        }
+
+        ani_idx = nstart_ani[i];
+        elem_idx = frame[ani_idx].FirstElement;
+
+        while (elem_idx != 0)
+        {
+            struct Element *p_elem;
+
+            p_elem = &melement_ani[elem_idx];
+            if (p_elem->ToSprite != 0)
+            {
+                struct TbSprite *p_sprite;
+
+                p_sprite = (struct TbSprite *)((ubyte *)m_sprites + p_elem->ToSprite);
+                if (((p_elem->Flags & 0x1F0) == 0x40) && ((p_elem->Flags & 0xFE00) == 0x400))
+                {
+                    bul_starts[i].OffsetX = (sbyte)(p_elem->X + p_sprite->SWidth);
+                    bul_starts[i].OffsetY = (sbyte)(p_elem->Y + p_sprite->SHeight);
+                    break;
+                }
+            }
+            elem_idx = p_elem->Next;
+        }
+
+        if ((bul_starts[i].OffsetX == 0) && (bul_starts[i].OffsetY == 0)) {
+            bul_starts[i].OffsetY = -30;
+        }
+    }
+}
+
+void get_bullet_start_offsets(short *p_ofs_x, short *p_ofs_y, const struct Thing *p_person)
+{
+    ushort mangle, frame;
+
+    mangle = (p_person->U.UPerson.Angle + 8 - byte_176D49) & 7;
+    frame = p_person->StartFrame + 1 + mangle;
+    *p_ofs_x = bul_starts[frame].OffsetX;
+    *p_ofs_y = bul_starts[frame].OffsetY;
+}
+
+void build_laser(int cor1_x, int cor1_y, int cor1_z,
+  int cor2_x, int cor2_y, int cor2_z,
+  int itime, struct Thing *p_owner, TbPixel colour)
 {
     int depth_shift;
     short ofs_x, ofs_y;
-
-    ofs_x = 0;
-    ofs_y = 0;
 
     if ((p_owner != NULL) && (p_owner->Type == TT_BUILDING))
     {
@@ -355,25 +416,93 @@ void build_laser(int x1, int y1, int z1, int x2, int y2, int z2,
         else
             angle = p_owner->U.UObject.ZZ_unused_but_pads_to_long_ObjectNo - 48;
         angle = ((angle + 0x0800) & 0x0700) | (angle & 0xFF);
-        x1 = (3 * lbSinTable[angle] / 2 + p_owner->X) >> 8;
-        y1 = p_owner->Y >> 8;
-        z1 = (p_owner->Z - 3 * lbSinTable[angle + LbFPMath_PI/2] / 2) >> 8;
+        cor1_x = PRCCOORD_TO_MAPCOORD(p_owner->X + 3 * lbSinTable[angle] / 2);
+        cor1_y = PRCCOORD_TO_MAPCOORD(p_owner->Y);
+        cor1_z = PRCCOORD_TO_MAPCOORD(p_owner->Z - 3 * lbSinTable[angle + LbFPMath_PI/2] / 2);
     }
-    if ((p_owner != NULL) && (p_owner->Type != TT_BUILDING))
-    {
-        ushort mangle, frame;
-        mangle = (p_owner->U.UPerson.Angle + 8 - byte_176D49) & 7;
-        frame = p_owner->StartFrame + 1 + mangle;
-        ofs_x = bul_starts[frame].OffsetX;
-        ofs_y = bul_starts[frame].OffsetY;
+    if ((p_owner != NULL) && (p_owner->Type != TT_BUILDING)) {
+        get_bullet_start_offsets(&ofs_x, &ofs_y, p_owner);
+    } else {
+        ofs_x = ofs_y = 0;
     }
 
     depth_shift = -641;
     if ((itime < 0) || (colour == colour_lookup[ColLU_GREEN]))
         depth_shift -= 400;
 
-    enlist_draw_laser(x1, y1, z1, x2, y2, z2,
+    enlist_draw_laser(cor1_x, cor1_y, cor1_z, cor2_x, cor2_y, cor2_z,
       depth_shift, itime, ofs_x, ofs_y, colour);
+}
+
+void build_electricity_strand(struct SimpleThing *p_sthing, ubyte itime)
+{
+    struct EnginePoint ep1, ep2;
+
+    ep1.Flags = 0;
+    ep1.X3d = (p_sthing->X >> 8) - engn_xc;
+    ep1.Y3d = (p_sthing->Y >> 8); // subtracted within transform_point(): - 8 * engn_yc;
+    ep1.Z3d = (p_sthing->Z >> 8) - engn_zc;
+    transform_point(&ep1);
+
+    ep2.Flags = 0;
+    ep2.X3d = p_sthing->U.UEffect.VX - engn_xc;
+    ep2.Y3d = p_sthing->U.UEffect.VY; // subtracted within transform_point(): - 8 * engn_yc;
+    ep2.Z3d = p_sthing->U.UEffect.VZ - engn_zc;
+    transform_point(&ep2);
+
+    build_wobble_line(ep1.pp.X, ep1.pp.Y, ep1.Z3d, ep2.pp.X, ep2.pp.Y, ep2.Z3d, p_sthing, itime);
+}
+
+void build_electricity(int cor1_x, int cor1_y, int cor1_z,
+  int cor2_x, int cor2_y, int cor2_z, int itime, struct Thing *p_owner)
+{
+#if 0
+    // Pushed through a register holding them: a "g" operand may be placed
+    // relative to the stack pointer, which each push moves.
+    int stkargs[4];
+
+    stkargs[0] = (int)(intptr_t)cor2_y;
+    stkargs[1] = (int)(intptr_t)cor2_z;
+    stkargs[2] = (int)(intptr_t)itime;
+    stkargs[3] = (int)(intptr_t)p_owner;
+
+    asm volatile (
+      "push 12(%4)\n"
+      "push 8(%4)\n"
+      "push 4(%4)\n"
+      "push 0(%4)\n"
+      "call ASM_build_electricity\n"
+        : : "a" (cor1_x), "d" (cor1_y), "b" (cor1_z), "c" (cor2_x), "S" (stkargs)
+        : "cc", "memory");
+#endif
+    struct EnginePoint ep;
+    int scr1_x, scr1_y;
+    int scr1_depth;
+    short ofs_x, ofs_y;
+
+    if (p_owner != NULL) {
+        get_bullet_start_offsets(&ofs_x, &ofs_y, p_owner);
+    } else {
+        ofs_x = ofs_y = 0;
+    }
+
+    ep.Flags = 0;
+    ep.X3d = cor1_x - engn_xc;
+    ep.Y3d = 8 * cor1_y; // subtracted within transform_point(): - 8 * engn_yc;
+    ep.Z3d = cor1_z - engn_zc;
+    transform_point(&ep);
+
+    scr1_x = ep.pp.X + ((overall_scale * ofs_x) >> 9);
+    scr1_y = ep.pp.Y + ((overall_scale * ofs_y) >> 9);
+    scr1_depth = ep.Z3d;
+
+    ep.Flags = 0;
+    ep.X3d = cor2_x - engn_xc;
+    ep.Y3d = 8 * cor2_y; // subtracted within transform_point(): - 8 * engn_yc;
+    ep.Z3d = cor2_z - engn_zc;
+    transform_point(&ep);
+
+    build_wobble_line(scr1_x, scr1_y, scr1_depth, ep.pp.X, ep.pp.Y, ep.Z3d, NULL, itime);
 }
 
 void draw_bang(struct SimpleThing *p_pow)
@@ -398,7 +527,7 @@ void draw_bang(struct SimpleThing *p_pow)
         short tmp;
         tmp = (dword_152E4C & 0xFF);
         if (tmp > 240)
-            dword_176CAC = tmp - 240;
+            bang_wobble_line_timer = tmp - 240;
     }
     dword_152E4C = bw_rotr32(dword_152E4C, 7) + 0x16365267;
 
@@ -470,10 +599,10 @@ void compute_normals_light_ratio(ushort nrml_beg, ushort nrml_end, ushort matx)
         vec_nx = *(struct M31 *)&p_nrml->NX;
         matrix_transform(&vec_rot, &local_mats[matx], &vec_nx);
 
-        fctr_o = dword_176D14 * (vec_rot.R[0] >> 14) - dword_176D10 * (vec_rot.R[2] >> 14);
-        fctr_p = (dword_176D14 * (vec_rot.R[2] >> 14) + dword_176D10 * (vec_rot.R[0] >> 14)) >> 16;
-        fctr_r = dword_176D1C * (vec_rot.R[1] >> 14) - dword_176D18 * fctr_p;
-        fctr_s = (dword_176D18 * (vec_rot.R[1] >> 14) + dword_176D1C * fctr_p) >> 16;
+        fctr_o = transf_vec_yaw_z * (vec_rot.R[0] >> 14) - transf_vec_yaw_x * (vec_rot.R[2] >> 14);
+        fctr_p = (transf_vec_yaw_z * (vec_rot.R[2] >> 14) + transf_vec_yaw_x * (vec_rot.R[0] >> 14)) >> 16;
+        fctr_r = transf_vec_tlt_xz * (vec_rot.R[1] >> 14) - transf_vec_tlt_y * fctr_p;
+        fctr_s = (transf_vec_tlt_y * (vec_rot.R[1] >> 14) + transf_vec_tlt_xz * fctr_p) >> 16;
 
         p_nrml->LightRatio = 0;
         p_nrml->LightRatio |= ((fctr_o >> 19) & 0xFF);
@@ -767,7 +896,7 @@ int draw_rot_object(int cor_dx, int cor_dy, int cor_dz,
     assert((p_thing->U.UObject.MatrixIndex < next_local_mat) || (p_thing->Type == TT_ROCKET));
 
     if ((render_floor_flags & RendFlrF_WobblyTerrain) != 0)
-        cor_dy += waft_table[render_anim_turn & 0x1F];
+        cor_dy += waft_between_turns(render_anim_turn);
 
     /* FX3D: record every dynamic object (vehicle/mgun/rocket/rotor) the build
      * actually draws this frame, same as draw_object() does for statics, so the
@@ -794,11 +923,11 @@ int draw_rot_object(int cor_dx, int cor_dy, int cor_dz,
       (p_thing->U.UVehicle.WorkPlace & VWPFlg_Unkn0080) != 0))
     {
         if ((LbRandomPosShort() & 0xFF) > 0xE0)
-            dword_176CB0 = (LbRandomPosShort() & 0xFF) - 0xD0;
+            veh_plasma_sparks_timer = (LbRandomPosShort() & 0xFF) - 0xD0;
 
-        if ((dword_176CB0 != 0) && (LbRandomPosShort() & 0xFF) > 0x90)
+        if ((veh_plasma_sparks_timer != 0) && (LbRandomPosShort() & 0xFF) > 0x90)
         {
-            dword_176CB0--;
+            veh_plasma_sparks_timer--;
             enlist_draw_plasma_sparks_on_object(point_object);
         }
     }
@@ -848,7 +977,7 @@ short draw_object_faces(int cor_dx, int cor_dy, int cor_dz,
 
     if ((point_object->field_1C & 0x0100) != 0 &&
       ((doflags & DrwObjF_NoWobblyElevation) == 0))
-        cor_dy += waft_table[render_anim_turn & 0x1F];
+        cor_dy += waft_between_turns(render_anim_turn);
 
     bckt_max = 0;
 
@@ -988,13 +1117,362 @@ short draw_object(int sh_x, int sh_y, int sh_z,
     return draw_object_faces(cor_dx, cor_dy, cor_dz, point_object, doflags);
 }
 
+/** Transforms vecs_num vectors from p_vecs1 into p_vecs2 using the transpose of p_mat.
+ *
+ * Transforms vectors like: p_vec2[i] = transpose(p_mat) * p_vec1[i], which is equivalent
+ * to treating each vector as a row vector multiplied by p_mat.
+ */
+int vectors_mul_by_transposed_matrix(uint vecs_num, const struct M33 *p_mat,
+  const struct M31 *p_vecs1, struct M31 *p_vecs2)
+{
+#if 0
+    int ret;
+    asm volatile ("call ASM_vectors_mul_by_transposed_matrix\n"
+        : "=r" (ret) : "a" (vecs_num),  "d" (p_mat),  "b" (p_vec1),  "c" (p_vec2));
+    return ret;
+#endif
+    uint i;
+
+    for (i = 0; i < vecs_num; i++)
+    {
+        int x, y, z;
+
+        x = p_vecs1[i].R[0];
+        y = p_vecs1[i].R[1];
+        z = p_vecs1[i].R[2];
+        p_vecs2[i].R[0] = p_mat->R[0][0] * x + p_mat->R[1][0] * y + p_mat->R[2][0] * z;
+        p_vecs2[i].R[1] = p_mat->R[0][1] * x + p_mat->R[1][1] * y + p_mat->R[2][1] * z;
+        p_vecs2[i].R[2] = p_mat->R[0][2] * x + p_mat->R[1][2] * y + p_mat->R[2][2] * z;
+    }
+    return 0;
+}
+
+/** Normalises a 3-component Q14 fixed-point vector (unit length == 0x4000) in place.
+ *
+ * Uses a bisection-based iterative algorithm, with up to 10 refining steps.
+ */
+static void mech12_norm_vec3_q14(int *p_x, int *p_y, int *p_z)
+{
+    int x, y, z, ss, i;
+
+    x = *p_x; y = *p_y; z = *p_z;
+    ss = (((s64)x * x) >> 14) + (((s64)y * y) >> 14) + (((s64)z * z) >> 14);
+    if (ss == 0)
+    {
+        x <<= 16; y <<= 16; z <<= 16;
+        ss = (((s64)x * x) >> 14) + (((s64)y * y) >> 14) + (((s64)z * z) >> 14);
+    }
+    if (ss == 0)
+    {
+        /* Degenerate (zero) vector - fall back to a unit vector on the first axis. */
+        *p_x = 0x4000;
+        *p_y = 0;
+        *p_z = 0;
+        return;
+    }
+
+    while (ss > 0x10000)
+    {
+        ss >>= 2;
+        x >>= 1; y >>= 1; z >>= 1;
+    }
+    while (ss < 0x1000)
+    {
+        ss <<= 2;
+        x <<= 1; y <<= 1; z <<= 1;
+    }
+
+    {
+        int dx, dy, dz;
+
+        dx = x >> 1; dy = y >> 1; dz = z >> 1;
+        for (i = 10; i > 0; i--)
+        {
+            if (ss > 0x4001) {
+                x -= dx; y -= dy; z -= dz;
+            } else if (ss < 0x3fff) {
+                x += dx; y += dy; z += dz;
+            } else {
+                break;
+            }
+            ss = (((s64)x * x) >> 14) + (((s64)y * y) >> 14) + (((s64)z * z) >> 14);
+            dx >>= 1; dy >>= 1; dz >>= 1;
+        }
+    }
+
+    *p_x = x; *p_y = y; *p_z = z;
+}
+
+/* Permute mat1 into mat2, and apply axis rotation to mat1.
+ *
+ * While mat2 looks like a scratch storage here, its final
+ * content can be also relied upon by the caller afterwards.
+ * Rotation angle is provided as sine and cosine values.
+ */
+int mech_unkn_func_12(struct M33 *p_mat1, struct M33 *p_mat2,
+  int sin_angl, int cos_angl, int axis)
+{
+#if 0
+    int ret;
+    asm volatile (
+      "push %5\n"
+      "call ASM_mech_unkn_func_12\n"
+        : "=r" (ret) : "a" (p_mat1),  "d" (p_mat2),  "b" (sin_angl),  "c" (cos_angl), "g" ((int)axis));
+    return ret;
+#endif
+    struct M33 work;
+    int sin_neg, sin_pos, cos_val;
+    int row;
+
+    // Build a permuted copy of mat1 into mat2.
+    p_mat2->R[0][0] = p_mat1->R[0][2];
+    p_mat2->R[0][1] = p_mat1->R[1][2];
+    p_mat2->R[0][2] = p_mat1->R[2][2];
+    p_mat2->R[1][0] = p_mat1->R[0][1];
+    p_mat2->R[1][1] = p_mat1->R[1][1];
+    p_mat2->R[1][2] = p_mat1->R[2][1];
+    p_mat2->R[2][0] = p_mat1->R[0][0];
+    p_mat2->R[2][1] = p_mat1->R[1][0];
+    p_mat2->R[2][2] = p_mat1->R[2][0];
+
+    sin_neg = -sin_angl;
+    if (sin_neg >= 0x10000)
+        sin_neg = 0xffff;
+    sin_pos = -sin_neg;
+    cos_val = cos_angl;
+
+    switch (axis)
+    {
+    case 0:
+        // Rotate around local axis 0: spin columns 1/2 of each row, keep column 0.
+        for (row = 0; row < 3; row++)
+        {
+            int b, c;
+
+            b = p_mat2->R[row][1];
+            c = p_mat2->R[row][2];
+            work.R[row][0] = p_mat2->R[row][0];
+            work.R[row][1] = (((s64)b * cos_val) >> 16) + (((s64)c * sin_pos) >> 16);
+            work.R[row][2] = (((s64)b * sin_neg) >> 16) + (((s64)c * cos_val) >> 16);
+        }
+        mech12_norm_vec3_q14(&work.R[0][1], &work.R[1][1], &work.R[2][1]);
+        mech12_norm_vec3_q14(&work.R[0][2], &work.R[1][2], &work.R[2][2]);
+        break;
+    case 1:
+        // Rotate around local axis 1: spin columns 0/2 of each row, keep column 1.
+        for (row = 0; row < 3; row++)
+        {
+            int a, c;
+
+            a = p_mat2->R[row][0];
+            c = p_mat2->R[row][2];
+            work.R[row][0] = (((s64)a * cos_val) >> 16) + (((s64)c * sin_neg) >> 16);
+            work.R[row][1] = p_mat2->R[row][1];
+            work.R[row][2] = (((s64)a * sin_pos) >> 16) + (((s64)c * cos_val) >> 16);
+        }
+        mech12_norm_vec3_q14(&work.R[0][0], &work.R[1][0], &work.R[2][0]);
+        mech12_norm_vec3_q14(&work.R[0][2], &work.R[1][2], &work.R[2][2]);
+        break;
+    case 2:
+        // Rotate around local axis 2: spin columns 0/1 of each row, keep column 2.
+        for (row = 0; row < 3; row++)
+        {
+            int a, b;
+
+            a = p_mat2->R[row][0];
+            b = p_mat2->R[row][1];
+            work.R[row][0] = (((s64)a * cos_val) >> 16) + (((s64)b * sin_pos) >> 16);
+            work.R[row][1] = (((s64)a * sin_neg) >> 16) + (((s64)b * cos_val) >> 16);
+            work.R[row][2] = p_mat2->R[row][2];
+        }
+        mech12_norm_vec3_q14(&work.R[0][0], &work.R[1][0], &work.R[2][0]);
+        mech12_norm_vec3_q14(&work.R[0][1], &work.R[1][1], &work.R[2][1]);
+        break;
+    default:
+        LOGERR("invalid rotation axis provided: %d", (int)axis);
+        return 0;
+    }
+
+    // Undo the permutation applied above, writing the
+    // rotated/normalised matrix back into mat1.
+    p_mat1->R[0][2] = work.R[0][0];
+    p_mat1->R[1][2] = work.R[0][1];
+    p_mat1->R[2][2] = work.R[0][2];
+    p_mat1->R[0][1] = work.R[1][0];
+    p_mat1->R[1][1] = work.R[1][1];
+    p_mat1->R[2][1] = work.R[1][2];
+    p_mat1->R[0][0] = work.R[2][0];
+    p_mat1->R[1][0] = work.R[2][1];
+    p_mat1->R[2][0] = work.R[2][2];
+
+    return 0;
+}
+
+/** Re-orthonormalises a (possibly fixed-point-drifted) rotation matrix.
+ *
+ * Decompose the matrix into yaw/pitch/roll angles (roll angle requires
+ * re-applying the first two). Then rebuild a clean matrix from those
+ * angles. Finally, re-normalise all 3 rows.
+ */
+int mech_unkn_func_13(struct M33 *p_mat1, struct M33 *p_mat2)
+{
+#if 0
+    int ret;
+    asm volatile ("call ASM_mech_unkn_func_13\n"
+        : "=r" (ret) : "a" (p_mat1),  "d" (p_mat2));
+    return ret;
+#endif
+    int len_xz, len_full, len_roll;
+    int cos_yaw, sin_yaw, cos_pitch, sin_pitch, cos_roll, sin_roll;
+
+    // Decompose row0 into yaw/pitch angles
+    len_xz = LbSqrL(p_mat1->R[0][0] * p_mat1->R[0][0]
+      + p_mat1->R[0][2] * p_mat1->R[0][2]);
+    len_full = LbSqrL((ulong)(p_mat1->R[0][0] * p_mat1->R[0][0]
+      + p_mat1->R[0][1] * p_mat1->R[0][1]
+      + p_mat1->R[0][2] * p_mat1->R[0][2]));
+
+    if (len_xz > 0) {
+        cos_yaw = (((s64)p_mat1->R[0][2] << 16) / len_xz);
+        sin_yaw = (((s64)p_mat1->R[0][0] << 16) / len_xz);
+    } else {
+        cos_yaw = 0;
+        sin_yaw = 0x10000;
+    }
+    sin_pitch = (((s64)p_mat1->R[0][1] << 16) / len_full);
+    cos_pitch = (((s64)len_xz << 16) / len_full);
+
+    // Apply yaw, then pitch, overwriting mat1 with the Pitch(Yaw(mat1)).
+    matrix_rotate_yaw_copy(p_mat1, p_mat2, cos_yaw, sin_yaw);
+    matrix_rotate_pitch_copy(p_mat2, p_mat1, cos_pitch, -sin_pitch);
+
+    // The roll angle is derived from row1 of the matrix AFTER the
+    // yaw+pitch rotations above were applied.
+    len_roll = LbSqrL(p_mat1->R[1][1] * p_mat1->R[1][1]
+      + p_mat1->R[1][2] * p_mat1->R[1][2]);
+    if (len_roll > 0) {
+        cos_roll = (((s64)p_mat1->R[1][2] << 16) / len_roll);
+        sin_roll = (((s64)p_mat1->R[1][1] << 16) / len_roll);
+    } else {
+        cos_roll = 0;
+        sin_roll = 0x10000;
+    }
+
+    // Build a clean rotation matrix in mat1 by creating an identity matrix,
+    // then applyint angle transformations: Yaw(Pitch(Roll(identity))).
+    matrix_identity_fill(p_mat2);
+    matrix_rotate_roll_copy(p_mat2, p_mat1, -cos_roll, sin_roll);
+    matrix_rotate_pitch_copy(p_mat1, p_mat2, cos_pitch, sin_pitch);
+    matrix_rotate_yaw_copy(p_mat2, p_mat1, -cos_yaw, sin_yaw);
+
+    // Final precision cleanup: re-normalise each row to unit length.
+    mech12_norm_vec3_q14(&p_mat1->R[0][0], &p_mat1->R[0][1], &p_mat1->R[0][2]);
+    mech12_norm_vec3_q14(&p_mat1->R[1][0], &p_mat1->R[1][1], &p_mat1->R[1][2]);
+    mech12_norm_vec3_q14(&p_mat1->R[2][0], &p_mat1->R[2][1], &p_mat1->R[2][2]);
+
+    return 0;
+}
+
 int mech_unkn_func_11(struct unkn_mech_struc4 *p_itm4,
   struct M31 *p_bodypos, struct M33 *p_mat)
 {
-    int ret;
-    asm volatile ("call ASM_mech_unkn_func_11\n"
-        : "=r" (ret) : "a" (p_itm4),  "d" (p_bodypos),  "b" (p_mat));
-    return ret;
+    struct M33 locmat2;
+    int i;
+    struct M31 locvec1, locvec2;
+    ubyte n_func12;
+
+    locvec1 = p_itm4->field_61;
+    locvec2 = p_itm4->field_61;
+    n_func12 = 0;
+    locvec2.R[0] += p_itm4->field_6D.R[0];
+    locvec2.R[1] += p_itm4->field_6D.R[1];
+    locvec2.R[2] += p_itm4->field_6D.R[2];
+    vectors_mul_by_transposed_matrix(1, p_mat, &locvec2, &locvec1);
+
+    locvec2.R[0] = (locvec1.R[0] >> 14) + p_bodypos->R[0];
+    locvec2.R[1] = (locvec1.R[1] >> 14) + p_bodypos->R[1];
+    locvec2.R[2] = (locvec1.R[2] >> 14) + p_bodypos->R[2];
+
+    p_itm4->mat25.R[0][0] = p_mat->R[0][0];
+    p_itm4->mat25.R[0][1] = p_mat->R[0][1];
+    p_itm4->mat25.R[0][2] = p_mat->R[0][2];
+    p_itm4->mat25.R[1][0] = p_mat->R[1][0];
+    p_itm4->mat25.R[1][1] = p_mat->R[1][1];
+    p_itm4->mat25.R[1][2] = p_mat->R[1][2];
+    p_itm4->mat25.R[2][0] = p_mat->R[2][0];
+    p_itm4->mat25.R[2][1] = p_mat->R[2][1];
+    p_itm4->mat25.R[2][2] = p_mat->R[2][2];
+
+    if (p_itm4->angle_49
+      && (p_itm4->mat25.R[0][0] || p_itm4->mat25.R[0][1] || p_itm4->mat25.R[0][2])
+      && (p_itm4->mat25.R[1][0] || p_itm4->mat25.R[1][1] || p_itm4->mat25.R[1][2])
+      && (p_itm4->mat25.R[2][0] || p_itm4->mat25.R[2][1] || p_itm4->mat25.R[2][2]))
+    {
+        mech_unkn_func_12(&p_itm4->mat25, &locmat2, lbSinTable[p_itm4->angle_49], lbSinTable[p_itm4->angle_49 + 512], 0);
+        ++n_func12;
+    }
+    if (p_itm4->angle_4D
+      && (p_itm4->mat25.R[0][0] || p_itm4->mat25.R[0][1] || p_itm4->mat25.R[0][2])
+      && (p_itm4->mat25.R[1][0] || p_itm4->mat25.R[1][1] || p_itm4->mat25.R[1][2])
+      && (p_itm4->mat25.R[2][0] || p_itm4->mat25.R[2][1] || p_itm4->mat25.R[2][2]))
+    {
+        mech_unkn_func_12(&p_itm4->mat25, &locmat2, lbSinTable[p_itm4->angle_4D], lbSinTable[p_itm4->angle_4D + 512], 1u);
+        ++n_func12;
+    }
+    if (p_itm4->angle_51
+      && (p_itm4->mat25.R[0][0] || p_itm4->mat25.R[0][1] || p_itm4->mat25.R[0][2])
+      && (p_itm4->mat25.R[1][0] || p_itm4->mat25.R[1][1] || p_itm4->mat25.R[1][2])
+      && (p_itm4->mat25.R[2][0] || p_itm4->mat25.R[2][1] || p_itm4->mat25.R[2][2]))
+    {
+        mech_unkn_func_12(&p_itm4->mat25, &locmat2, lbSinTable[p_itm4->angle_51], lbSinTable[p_itm4->angle_51 + 512], 2u);
+        ++n_func12;
+    }
+    if (n_func12 > 0) {
+        mech_unkn_func_13(&p_itm4->mat25, &locmat2);
+    }
+    {
+        struct Thing *p_thing;
+        struct M33 *p_rmat;
+
+        p_thing = &things[p_itm4->thing];
+        p_rmat = &local_mats[p_thing->U.UObject.MatrixIndex];
+        matrix_transpose_copy(&p_itm4->mat25, p_rmat);
+        p_thing->X = locvec2.R[0];
+        p_thing->Y = locvec2.R[1];
+        p_thing->Z = locvec2.R[2];
+    }
+    if (p_itm4->field_23 == 5)
+    {
+        mech_rocket1_launch_cor_x = locvec2.R[0];
+        mech_rocket1_launch_cor_y = locvec2.R[1];
+        mech_rocket1_launch_cor_z = locvec2.R[2];
+    }
+    if (p_itm4->field_23 == 6)
+    {
+        mech_rocket2_launch_cor_x = locvec2.R[0];
+        mech_rocket2_launch_cor_y = locvec2.R[1];
+        mech_rocket2_launch_cor_z = locvec2.R[2];
+    }
+
+    if (p_itm4->field_79 == 1)
+    {
+        struct Thing *p_thing;
+        struct SingleObject *p_sobj;
+
+        p_thing = &things[p_itm4->thing];
+        p_sobj = &game_objects[p_thing->U.UObject.Object];
+        draw_rot_object(
+          p_thing->X - engn_xc,
+          p_thing->Y - engn_yc,
+          p_thing->Z - engn_zc,
+          p_sobj, p_thing);
+    }
+
+    for (i = 0; i < p_itm4->field_2; i++)
+    {
+        mech_unkn_func_11(p_itm4->field_3[i], &locvec2, &p_itm4->mat25);
+    }
+    return 0;
 }
 
 int mech_unkn_func_03(struct Thing *p_thing)

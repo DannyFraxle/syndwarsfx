@@ -28,11 +28,28 @@ extern "C" {
 /******************************************************************************/
 #pragma pack(1)
 
+struct Thing;
 
 #pragma pack()
 /******************************************************************************/
 
-void draw_engine_net_text(void);
+void draw_mapcoord_line_directed_to_target(int probe_x, int probe_y, int probe_z,
+  int target_x, int target_y, int target_z, TbPixel colour);
+
+TbBool enlist_hud_draw_line_from_thing_to_mapcoord(ThingIdx thing,
+  short cor2_x, short cor2_y_m8, short cor2_z, ushort drwflags, ubyte colkp);
+TbBool enlist_hud_draw_line_from_thing_ptr_to_mapcoord(struct Thing *p_thing,
+  short cor2_x, short cor2_y_m8, short cor2_z, ushort drwflags, ubyte colkp);
+
+TbBool enlist_hud_draw_line_from_thing_to_scrcoord(ThingIdx thing,
+  short scr_x, short scr_y, ushort drwflags, ubyte colkp);
+TbBool enlist_hud_draw_line_from_thing_ptr_to_scrcoord(struct Thing *p_thing,
+  short scr_x, short scr_y, ushort drwflags, ubyte colkp);
+
+void set_netplayer_name_text_over_thing(ScrCoord x, ScrCoord y,
+  struct Thing *p_thing);
+
+void draw_netplayer_name_text_over_thing(void);
 
 void draw_hud(int dcthing);
 

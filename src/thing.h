@@ -35,6 +35,13 @@ extern "C" {
 
 #define INVALID_THING &things[0]
 
+/** Animation index of the water splash effect. */
+#define SPLASH_ANIM_WATER 1087
+/** Animation index of the sludge bulge effect. */
+#define SPLASH_ANIM_SLUDGE 1091
+/** Size added to sludge bulges over water splashes; sludge is dense, so bulges are bulkier. */
+#define SPLASH_SLUDGE_EXTRA_SIZE 34
+
 enum ThingType {
     TT_NONE = 0x0,
     TT_UNKN1 = 0x1,
@@ -103,7 +110,7 @@ enum ThingFlags {
     TngF_Unkn0010     = 0x0010,
     TngF_Unkn0020     = 0x0020,
     TngF_Unkn0040     = 0x0040,
-    TngF_Unkn0080     = 0x0080,
+    TngF_PersKeepPost = 0x0080,		/**< Keep the patrolling post position if not attacked. */
     TngF_PersSupShld  = 0x0100,
     TngF_VehUnkn0100  = 0x0100,
     TngF_StationrSht  = 0x0200,
@@ -140,7 +147,7 @@ enum ThingFlags {
  * A flag with meaning for people, is reused for different purpose
  * when set on a building.
  */
-#define TngF_TransCloseRq TngF_Unkn0080
+#define TngF_TransCloseRq TngF_PersKeepPost
 
 /** Thing on which a person is standing is a valid and really near vehicle.
  * The flag has this meaning for people, different meaning for other things.
@@ -456,7 +463,7 @@ struct TngUPerson
   short TempWeapon;
   short Stamina;
   short MaxStamina;
-  ulong WeaponsCarried;
+  u32 WeaponsCarried;
 };
 
 /** Structure for storing State of any Thing.
@@ -786,7 +793,7 @@ struct ThingOldV9 { // sizeof=216
             ubyte TngUnkn87;
         };
     };
-    ulong PersonWeaponsCarried; // pos=88
+    u32 PersonWeaponsCarried; // pos=88
     /** Next command assigned to the Person.
      * Confirmed since fmtver=4 (from Pre-Alpha Demo code analysis).
      */
@@ -963,18 +970,21 @@ struct ThingOldV9 { // sizeof=216
 #pragma pack()
 /******************************************************************************/
 extern struct Thing *things;
+extern ushort things_used;
 extern ThingIdx things_used_head;
 extern ThingIdx things_empty_head;
-extern ushort things_used;
-extern ThingIdx same_type_head[256+32];
-extern short static_radii[];
 
 extern struct SimpleThing *sthings;
-extern short sthings_used_head;
 extern ushort sthings_used;
+extern ThingIdx sthings_used_head;
+extern ThingIdx sthings_empty_head;
+
+extern ThingIdx same_type_head[256 + 32 + 1]; // 256 + PEOPLE_GROUPS_LIMIT
+extern short static_radii[];
 
 extern TbBool debug_hud_things;
 extern ubyte debug_log_things;
+extern short word_1552F8;
 
 struct Thing *get_thing_safe(ThingIdx thing, ubyte ttype);
 
@@ -1027,6 +1037,7 @@ const char *state_change_result_name(StateChRes res);
 
 TbBool person_command_to_text(char *out, ushort cmd, ubyte a3);
 
+void bad_tile_debug(void);
 void things_debug_hud(void);
 void navi_onscreen_debug(TbBool a1);
 
@@ -1116,6 +1127,11 @@ struct SimpleThing *create_stasis_pod(MapCoord x, MapCoord y, MapCoord z,
 struct SimpleThing *create_time_pod(MapCoord x, MapCoord y, MapCoord z,
   ushort timer);
 
+/** Creates a temporary light thing at given position and params.
+ */
+struct SimpleThing *create_temp_light(int prc_x, int prc_y, int prc_z,
+  short min_bright, short duration, short range_bright);
+
 struct SimpleThing *create_electric_strand(MapCoord x, MapCoord y, MapCoord z,
   MapCoord x2, MapCoord y2, MapCoord z2, int sound);
 
@@ -1126,6 +1142,8 @@ int static_hit_by_bullet(struct SimpleThing *p_sthing, short hp,
   int vx, int vy, int vz, struct Thing *p_attacker, ushort type);
 
 struct Thing *replace_thing_given_thing_idx(int x, int y, int z, short owner, ThingIdx pv_thing);
+
+void process_things_unkn_sub2(int tech_lv, int got_many);
 
 /******************************************************************************/
 #ifdef __cplusplus

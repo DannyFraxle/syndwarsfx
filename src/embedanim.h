@@ -38,6 +38,7 @@ enum AnimSlot {
   AniSl_CYBORG_BRTH = 8,
   AniSl_NETSCAN = 9,
   AniSl_SCRATCH = 10,	/**< scratch buffer for some transparent menu animations */
+  AniSl_SLOTS_COUNT,
 };
 
 /******************************************************************************/
@@ -65,6 +66,12 @@ TbPixel *embanim_type_get_output_buffer(ubyte anislot);
  * doesn't have to be set for this function to work.
  */
 void embanim_clear_output_buffer(ubyte anislot);
+
+/** Initialize the slots to unused, discarding existing values.
+ *
+ * To be used once, during application setup; later, use reinit.
+ */
+void embanim_init(void);
 
 /** Finalize previous playback and initialize new animation at given slot.
  */

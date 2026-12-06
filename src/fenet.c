@@ -50,12 +50,24 @@
 #include "purpldrw.h"
 #include "purpldrwlst.h"
 #include "player.h"
+#include "plyr_net.h"
 #include "sound.h"
 #include "swlog.h"
 #include "util.h"
 /******************************************************************************/
 #define MONITORED_SESSIONS_COUNT 20
 
+const uint starting_cash_amounts[] = {
+  20000, 50000, 200000, 500000, 2000000, 5000000, 20000000, 100000000,
+};
+
+const int serial_speeds[] = {
+  9600, 14400, 19200, 28800, 38400, 57600, 76800, 115200,
+};
+
+const TbPixel byte_155170[] = {
+    50, 174, 87, 244,
+};
 struct ScreenButton net_INITIATE_button = {0};
 struct ScreenButton net_groups_LOGON_button = {0};
 struct ScreenButton unkn8_EJECT_button = {0};
@@ -73,45 +85,32 @@ struct ScreenBox net_grpaint = {0};
 struct ScreenBox net_protocol_box = {0};
 struct ScreenButton net_protocol_option_button = {0};
 
-extern char net_baudrate_text[8];
-extern char net_proto_param_text[8];
-extern ubyte byte_155174; // = 166;
-extern ubyte byte_155175[];
-extern ubyte byte_155180; // = 109;
-extern ubyte byte_155181[];
-extern int unkn_rate; // = 19200;
-extern int serial_speeds[8];
-extern char net_baudrate_text[8];
-extern ubyte byte_1C47EA;
-extern ubyte byte_1C4805;
-extern ubyte byte_1C4806;
-extern ubyte byte_1C4994;
-extern ubyte net_autostart_done;
-extern ubyte byte_155170[4];
-extern char net_unkn1_text[25];
-extern char byte_1811E2[16];
+char net_proto_param_text[8] = "0000";
+
+int unkn_rate = 19200;
+char net_baudrate_text[8] = "19200";
+
+char net_unkn2_text[20] = "";
+
+ubyte byte_1C47EA = 0;
+ubyte byte_1C4805 = 0;
+ubyte byte_1C4806 = 0;
+ubyte byte_1C4994 = 0;
+ubyte net_autostart_done = 0;
+char net_unkn1_text[NET_CHAT_MSG_LEN];
+char byte_1811E2[16];
 TbClockMSec sessionlist_last_update[MONITORED_SESSIONS_COUNT] = {0};
-extern ubyte byte_1C6D48;
-extern struct TbNetworkSessionList unkstruct04_arr[MONITORED_SESSIONS_COUNT];
+ubyte byte_1C6D48 = 0;
+struct TbNetworkSessionList unkstruct04_arr[MONITORED_SESSIONS_COUNT];
+
+sbyte selected_net_session = -1;
+sbyte selected_net_user = -1;
 
 ushort grpaint_last_pt_x[8];
 ushort grpaint_last_pt_y[8];
 
 ubyte do_net_protocol_option(ubyte click);
-ubyte ac_do_net_unkn40(ubyte click);
 ubyte do_serial_speed_switch(ubyte click);
-ubyte ac_do_net_SET2(ubyte click);
-ubyte ac_do_net_SET(ubyte click);
-ubyte ac_do_net_INITIATE(ubyte click);
-ubyte ac_do_net_groups_LOGON(ubyte click);
-ubyte ac_do_unkn8_EJECT(ubyte click);
-ubyte ac_show_net_benefits_box(struct ScreenBox *box);
-ubyte ac_show_net_grpaint(struct ScreenBox *box);
-ubyte ac_do_net_protocol_select(ubyte click);
-ubyte ac_show_net_protocol_box(struct ScreenBox *box);
-
-void ac_purple_unkn1_data_to_screen(void);
-void ac_purple_unkn3_data_to_screen(void);
 
 void net_sessionlist_clear(void)
 {
@@ -180,15 +179,6 @@ void net_sessionlist_update_latest_one(void)
     sessionlist_last_update[sess_no] = LbTimerClock();
 }
 
-void net_unkn2_names_clear(void)
-{
-    ushort plyr;
-
-    for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++) {
-        unkn2_names[plyr][0] = '\0';
-    }
-}
-
 void net_service_gui_switch(void)
 {
     const char *text;
@@ -207,7 +197,7 @@ void net_service_gui_switch(void)
     case NetSvc_COM4:
         net_protocol_option_button.Text = net_baudrate_text;
         net_protocol_option_button.CallBackFn = do_serial_speed_switch;
-        if (byte_1C4A6F)
+        if (net_serial_uses_modem)
             text = gui_strings[GSTR_NET_PROTO_MODEM_NAMES - NetSvc_COM1 + nsvc.I.Type];
         else
             text = gui_strings[GSTR_NET_PROTO_NAMES + nsvc.I.Type];
@@ -221,7 +211,7 @@ void net_service_switch(ushort svctp)
     nsvc.I.Type = svctp;
     if (nsvc.I.Type == NetSvc_IPX) {
         net_sessionlist_clear();
-        net_unkn2_names_clear();
+        net_player_names_clear();
     }
     net_service_gui_switch();
 }
@@ -232,7 +222,7 @@ TbBool net_service_restart(void)
 {
     LOGSYNC("Restart");
     net_sessionlist_clear();
-    net_unkn2_names_clear();
+    net_player_names_clear();
 
     if (LbNetworkServiceStart(&nsvc.I) != Lb_SUCCESS)
     {
@@ -359,7 +349,7 @@ ubyte do_serial_speed_switch(ubyte click)
 
 ubyte do_net_SET2(ubyte click)
 {
-    if (!net_local_player_hosts_the_game() || login_control__State != LognCt_Unkn5)
+    if (!net_local_player_hosts_the_game() || login_control[0].State != LognCt_NetStarted)
         return 0;
 
     net_game_play_flags |= NGPF_Unkn02;
@@ -369,7 +359,7 @@ ubyte do_net_SET2(ubyte click)
 
 ubyte do_net_SET(ubyte click)
 {
-    if (!net_local_player_hosts_the_game() || login_control__State != LognCt_Unkn5)
+    if (!net_local_player_hosts_the_game() || login_control[0].State != LognCt_NetStarted)
         return 0;
 
     net_game_play_flags |= NGPF_Unkn01;
@@ -383,8 +373,10 @@ ubyte net_unkn_func_32(void)
     TbBool modem_on_line;
 
     modem_on_line = 0;
-    if (LbNetworkSessionActive())
+    if (LbNetworkSessionActive()) {
+        LOGERR("Already have active session");
         return 0;
+    }
 
     if (nsvc.I.Type == NetSvc_IPX)
         goto skip_modem_init;
@@ -395,7 +387,7 @@ ubyte net_unkn_func_32(void)
     LbNetworkSetBaud(unkn_rate);
     players[local_player_no].DoubleMode = 0;
 
-    if (!byte_1C4A6F)
+    if (!net_serial_uses_modem)
         goto skip_modem_init;
 
     if (LbNetworkInit() != Lb_SUCCESS) {
@@ -428,15 +420,17 @@ ubyte net_unkn_func_32(void)
 
 skip_modem_init:
     if (!net_sessions_init())
+    {
         goto out_fail;
+    }
 
-    login_control__State = LognCt_Unkn5;
+    login_control[0].State = LognCt_NetStarted;
     net_host_player_no = LbNetworkHostPlayerNumber();
     net_players_num = LbNetworkSessionNumberPlayers();
-    byte_15516C = -1;
-    byte_15516D = -1;
+    selected_net_session = -1;
+    selected_net_user = -1;
 
-    if (nsvc.I.Type != NetSvc_IPX) {
+    if (!netgame_service_is_multi_client_capable()) {
         players[local_player_no].DoubleMode = 0;
     }
     load_missions(99);
@@ -475,7 +469,8 @@ ubyte net_unkn_func_31(struct TbNetworkSession *p_nsession)
 
     LbNetworkSetBaud(unkn_rate);
     players[local_player_no].DoubleMode = 0;
-    if (!byte_1C4A6F)
+
+    if (!net_serial_uses_modem)
         goto skip_modem_init;
 
     if (LbNetworkInit() != Lb_SUCCESS) {
@@ -514,13 +509,13 @@ skip_modem_init:
         alert_box_text_fmt("%s", gui_strings[579]);
         goto out_fail;
     }
-    login_control__State = LognCt_Unkn5;
+    login_control[0].State = LognCt_NetStarted;
     net_host_player_no = LbNetworkHostPlayerNumber();
     net_players_num = LbNetworkSessionNumberPlayers();
     byte_1C6D4A = 1;
     LbMemoryCopy(&nsvc.S, p_nsession, sizeof(struct TbNetworkSession));
 
-    if (nsvc.I.Type != NetSvc_IPX) {
+    if (!netgame_service_is_multi_client_capable()) {
         players[local_player_no].DoubleMode = 0;
     }
     load_missions(99);
@@ -550,12 +545,16 @@ void netgame_state_enter_5(void)
     PlayerIdx plyr;
 
     switch_net_screen_boxes_to_execute();
-    init_variables();
-    init_agents();
+
+    reset_frontend_player_state();
+    global_date_new_game_reset();
+    init_unkn6_adjustable_variables();
     srm_reset_research();
-    login_control__State = LognCt_Unkn5;
-    for (plyr = 0; plyr < 8; plyr++) {
-        player_mission_agents_reset(plyr);
+    init_agents();
+
+    login_control[0].State = LognCt_NetStarted;
+    for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++) {
+        player_mission_agents_toggle_reset(plyr);
     }
 }
 
@@ -566,27 +565,30 @@ ubyte do_net_INITIATE(ubyte click)
         LOGWARN("Cannot init protocol %d - not ready", (int)nsvc.I.Type);
         return 0;
     }
-    if (login_control__State == LognCt_Unkn6)
+    if (login_control[0].State == LognCt_Unkn6)
     {
-        if (net_unkn_func_32())
-        {
+        if (net_unkn_func_32()) {
             netgame_state_enter_5();
+            LOGSYNC("Enter NetStarted from Unkn6, %s", "success");
+        } else {
+            LOGWARN("Enter NetStarted from Unkn6, %s", "fail");
         }
     }
-    else if (login_control__State == LognCt_Unkn5)
+    else if (login_control[0].State == LognCt_NetStarted)
     {
         int plyr;
         plyr = LbNetworkPlayerNumber();
         if (plyr == net_host_player_no)
         {
-            if (login_control__City == -1) {
+            if (login_control[0].City == -1) {
                 LOGWARN("Cannot init protocol %d player %d - city not selected", (int)nsvc.I.Type, plyr);
                 return 0;
             }
             net_schedule_local_player_reset();
-            byte_15516D = -1;
-            byte_15516C = -1;
+            selected_net_user = -1;
+            selected_net_session = -1;
         }
+        LOGSYNC("In Unkn6, host=%d, local=%d", (int)net_host_player_no, (int)plyr);
     }
     return 1;
 }
@@ -598,23 +600,23 @@ ubyte do_net_groups_LOGON(ubyte click)
         return 0;
     }
 
-    if (login_control__State == LognCt_Unkn5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
         net_schedule_local_player_logout();
-        byte_15516D = -1;
-        byte_15516C = -1;
+        selected_net_user = -1;
+        selected_net_session = -1;
         switch_net_screen_boxes_to_initiate();
         net_unkn_func_33();
     }
-    else if (login_control__State == LognCt_Unkn6)
+    else if (login_control[0].State == LognCt_Unkn6)
     {
         struct TbNetworkSession *p_nsession;
 
         p_nsession = NULL;
         if (nsvc.I.Type == NetSvc_IPX)
         {
-            if (byte_15516C != -1) {
-                p_nsession = &unkstruct04_arr[byte_15516C].Session;
+            if (selected_net_session != -1) {
+                p_nsession = &unkstruct04_arr[selected_net_session].Session;
             }
         }
         else
@@ -699,7 +701,7 @@ void show_net_benefits_sub2(short x0, short y0, TbPixel *colours)
         short delta;
 
         p_sprite = &fe_icons_sprites[spridx];
-        if (i < login_control__TechLevel)
+        if (i < login_control[0].TechLevel)
         {
             lbDisplay.DrawFlags = Lb_TEXT_ONE_COLOR;
             lbDisplay.DrawColour = colours[i];
@@ -712,8 +714,8 @@ void show_net_benefits_sub2(short x0, short y0, TbPixel *colours)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn02) == 0)
-                  && (login_control__State == LognCt_Unkn5))
-                    login_control__TechLevel = i + 1;
+                  && (login_control[0].State == LognCt_NetStarted))
+                    login_control[0].TechLevel = i + 1;
             }
         }
         if (i < 2)
@@ -747,11 +749,11 @@ void show_net_benefits_sub3(struct ScreenBox *box)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn02) == 0)
-                  && (login_control__State == LognCt_Unkn5))
+                  && (login_control[0].State == LognCt_NetStarted))
                 {
-                    login_control__TechLevel--;
-                    if (login_control__TechLevel < 1)
-                        login_control__TechLevel = 1;
+                    login_control[0].TechLevel--;
+                    if (login_control[0].TechLevel < 1)
+                        login_control[0].TechLevel = 1;
                 }
             }
         }
@@ -773,11 +775,11 @@ void show_net_benefits_sub4(struct ScreenBox *box)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn02) == 0)
-                    && (login_control__State == LognCt_Unkn5))
+                    && (login_control[0].State == LognCt_NetStarted))
                 {
-                    login_control__TechLevel++;
-                    if (login_control__TechLevel > 8)
-                        login_control__TechLevel = 8;
+                    login_control[0].TechLevel++;
+                    if (login_control[0].TechLevel > 8)
+                        login_control[0].TechLevel = 8;
                 }
             }
         }
@@ -793,7 +795,7 @@ ubyte get_current_starting_cash_level(void)
     lv_curr = 0;
     for (i = 0; i < 8; i++)
     {
-      if (login_control__Money == starting_cash_amounts[i])
+      if (login_control[0].Money == starting_cash_amounts[i])
           break;
       lv_curr++;
     }
@@ -813,7 +815,7 @@ uint reinit_starting_credits(sbyte change)
         lv = 7;
 
     creds = starting_cash_amounts[lv];
-    login_control__Money = creds;
+    login_control[0].Money = creds;
     ingame.Credits = creds;
     ingame.CashAtStart = creds;
     ingame.Expenditure = 0;
@@ -836,7 +838,7 @@ void show_net_benefits_sub5(short x0, short y0, TbPixel *colours)
         short delta;
 
         p_sprite = &fe_icons_sprites[spridx];
-        if (login_control__Money >= starting_cash_amounts[i])
+        if (login_control[0].Money >= starting_cash_amounts[i])
         {
             lbDisplay.DrawFlags = Lb_TEXT_ONE_COLOR;
             lbDisplay.DrawColour = colours[i];
@@ -849,10 +851,10 @@ void show_net_benefits_sub5(short x0, short y0, TbPixel *colours)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn01) == 0)
-                  && (login_control__State == LognCt_Unkn5))
+                  && (login_control[0].State == LognCt_NetStarted))
                 {
-                    login_control__Money = starting_cash_amounts[i];
-                    ingame.Credits = login_control__Money;
+                    login_control[0].Money = starting_cash_amounts[i];
+                    ingame.Credits = login_control[0].Money;
                 }
             }
         }
@@ -887,7 +889,7 @@ void show_net_benefits_sub6(struct ScreenBox *box)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn01) == 0)
-                    && (login_control__State == LognCt_Unkn5))
+                    && (login_control[0].State == LognCt_NetStarted))
                 {
                     reinit_starting_credits(-1);
                 }
@@ -913,7 +915,7 @@ void show_net_benefits_sub7(struct ScreenBox *box)
             {
                 lbDisplay.LeftButton = 0;
                 if (net_local_player_hosts_the_game() && ((net_game_play_flags & NGPF_Unkn01) == 0)
-                    && (login_control__State == LognCt_Unkn5))
+                    && (login_control[0].State == LognCt_NetStarted))
                 {
                     reinit_starting_credits(1);
                 }
@@ -957,7 +959,7 @@ ubyte show_net_benefits_box(struct ScreenBox *box)
     show_net_benefits_sub7(box);
 
     lbDisplay.DrawFlags = 0;
-    if (net_local_player_hosts_the_game() && (login_control__State == LognCt_Unkn5))
+    if (net_local_player_hosts_the_game() && (login_control[0].State == LognCt_NetStarted))
     {
         drawn = net_SET2_button.DrawFn(&net_SET2_button);
         drawn = net_SET_button.DrawFn(&net_SET_button);
@@ -990,12 +992,6 @@ void purple_unkn4_data_to_screen(void)
 
 void net_grpaint_draw_op(short scr_x2, short scr_y2, ubyte colno, sbyte op, ubyte plyr)
 {
-#if 0
-    asm volatile (
-      "push %4\n"
-      "call ASM_net_grpaint_draw_op\n"
-        : : "a" (scr_x2), "d" (scr_y2), "b" (colno), "c" (op), "g" (plyr));
-#endif
     struct ScreenBufBkp bkp;
 
     switch (op)
@@ -1022,17 +1018,12 @@ void net_grpaint_draw_op(short scr_x2, short scr_y2, ubyte colno, sbyte op, ubyt
 
 void net_grpaint_clear_op(void)
 {
-    draw_flic_purple_list(ac_purple_unkn1_data_to_screen);
+    //TODO this is enlisting drawlist item at very strange moment; maybe we should set a variable to rmeember enlist it later?
+    draw_flic_purple_list(purple_unkn1_data_to_screen);
 }
 
 ubyte show_net_grpaint(struct ScreenBox *p_box)
 {
-#if 0
-    ubyte ret;
-    asm volatile ("call ASM_show_net_grpaint\n"
-        : "=r" (ret) : "a" (p_box));
-    return ret;
-#endif
     int i;
     short dy;
     short ln_height;
@@ -1048,9 +1039,9 @@ ubyte show_net_grpaint(struct ScreenBox *p_box)
             draw_box_purple_list(p_box->X + 265, p_box->Y + dy + 6, 9, 21, byte_155170[i]);
             dy += 24;
         }
-        draw_flic_purple_list(ac_purple_unkn3_data_to_screen);
-        if (login_control__State != LognCt_Unkn5)
-            draw_flic_purple_list(ac_purple_unkn1_data_to_screen);
+        draw_flic_purple_list(purple_unkn3_data_to_screen);
+        if (login_control[0].State != LognCt_NetStarted)
+            draw_flic_purple_list(purple_unkn1_data_to_screen);
 
         copy_box_purple_list(p_box->X - 3, p_box->Y - 3,
           p_box->Width + 6, p_box->Height + 6);
@@ -1146,7 +1137,7 @@ ubyte show_net_comms_box(struct ScreenBox *p_box)
         reset_buffered_keys();
     }
 
-    if (login_control__State != 5)
+    if (login_control[0].State != LognCt_NetStarted)
     {
         edit_flag = 0;
         return 0;
@@ -1156,15 +1147,15 @@ ubyte show_net_comms_box(struct ScreenBox *p_box)
     dx = 14;
     for (i = 0; i < 5; i++)
     {
-        if ((LbNetworkPlayerName(plyrname, byte_1C6DDC[i]) == 1) &&
-          (net_players[i].field_0[0] != '\0'))
+        if ((LbNetworkPlayerName(plyrname, net_player_chat_plyr[i]) == 1) &&
+          (net_player_chat[i].Msg[0] != '\0'))
         {
             const char *text;
 
             plyrname[7] = '\0';
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-            snprintf(locstr, sizeof(locstr)-1, "%s: %s", plyrname, net_players[i].field_0);
+            snprintf(locstr, sizeof(locstr)-1, "%s: %s", plyrname, net_player_chat[i].Msg);
             locstr[sizeof(locstr)-1] = '\0';
 #pragma GCC diagnostic pop
             text = loctext_to_gtext(locstr);
@@ -1173,7 +1164,7 @@ ubyte show_net_comms_box(struct ScreenBox *p_box)
         }
     }
 
-    if (user_read_value(net_unkn1_text, 20, 0) && (login_control__State == 5)
+    if (user_read_value(net_unkn1_text, 20, 0) && (login_control[0].State == LognCt_NetStarted)
       && (net_unkn1_text[0] != '\0'))
     {
         net_schedule_player_chat_message_sync(net_unkn1_text);
@@ -1208,18 +1199,18 @@ ubyte do_net_protocol_select(ubyte click)
         if (proto <= NetSvc_NONE)
         {
             proto = NetSvc_COM4;
-            if (data_1c4a70)
+            if (modem_is_configured)
             {
                 net_protocol_select_button.X -= 12;
                 net_unkn40_button.X = pos_x;
-                byte_1C4A6F = 1;
+                net_serial_uses_modem = 1;
             }
         }
         else if (proto == NetSvc_IPX) // IPX needs to be accepted
         {
-            if (byte_1C4A6F)
+            if (net_serial_uses_modem)
             {
-                byte_1C4A6F = 0;
+                net_serial_uses_modem = 0;
                 proto = NetSvc_COM4;
                 net_protocol_select_button.X += 12;
             }
@@ -1230,12 +1221,12 @@ ubyte do_net_protocol_select(ubyte click)
         proto++;
         if (proto > NetSvc_COM4)
         {
-            if (byte_1C4A6F || !data_1c4a70)
+            if (net_serial_uses_modem || !modem_is_configured)
             {
                 proto = NetSvc_IPX;
-                if (byte_1C4A6F)
+                if (net_serial_uses_modem)
                 {
-                    byte_1C4A6F = 0;
+                    net_serial_uses_modem = 0;
                     net_protocol_select_button.X += 12;
                 }
             }
@@ -1244,7 +1235,7 @@ ubyte do_net_protocol_select(ubyte click)
                 proto = NetSvc_COM1;
                 net_protocol_select_button.X -= 12;
                 net_unkn40_button.X = pos_x;
-                byte_1C4A6F = 1;
+                net_serial_uses_modem = 1;
             }
         }
     }
@@ -1262,13 +1253,13 @@ ubyte do_net_protocol_select(ubyte click)
             net_service_switch(NetSvc_COM1);
             break;
         }
-        byte_15516C = -1;
+        selected_net_session = -1;
         break;
     case NetSvc_COM1:
     case NetSvc_COM2:
     case NetSvc_COM3:
     case NetSvc_COM4:
-        byte_15516C = 0;
+        selected_net_session = 0;
         break;
     }
     return 1;
@@ -1283,7 +1274,7 @@ ubyte show_net_protocol_box(struct ScreenBox *p_box)
 
     my_set_text_window(p_box->X + 4, p_box->Y + 4, p_box->Width - 8, p_box->Height - 8);
 
-    if (login_control__State == 5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
         lbFontPtr = small_med_font;
         tx_height = my_char_height('A');
@@ -1474,7 +1465,7 @@ ubyte show_net_protocol_box(struct ScreenBox *p_box)
         }
         else
         {
-            if (byte_1C4A6F)
+            if (net_serial_uses_modem)
             {
               drawn = net_unkn40_button.DrawFn(&net_unkn40_button);
               if (drawn == 3)
@@ -1558,17 +1549,17 @@ ubyte show_net_faction_box(struct ScreenBox *p_box)
         tx_height = my_char_height('A');
         lbDisplay.DrawFlags = 0x0100;
         draw_text_purple_list2(0, 0, gui_strings[392], 0);
-        scr_y = tx_height + 10;
+        scr_y = tx_height + 6;
 
         lbFontPtr = small_med_font;
         tx_height = my_char_height('A');
         lbDisplay.DrawFlags = 0x0004;
 
-        for (i = 0; i < 2; i++)
+        for (i = 0; i < 3; i++)
         {
             draw_box_purple_list(p_box->X + 4, p_box->Y + 4 + scr_y,
               p_box->Width - 8, tx_height + 6, 56);
-            scr_y += tx_height + 9;
+            scr_y += tx_height + 7;
         }
         lbDisplay.DrawFlags = 0;
 
@@ -1580,10 +1571,10 @@ ubyte show_net_faction_box(struct ScreenBox *p_box)
     lbFontPtr = small_med_font;
     tx_height = my_char_height('A');
 
-    scr_y = 20;
-    for (i = 0; i < 2; i++)
+    scr_y = 16;
+    for (i = 0; i < 3; i++)
     {
-        if (byte_181183 == i)
+        if (login_control[0].Faction == i)
         {
             lbDisplay.DrawFlags = (0x0040 | 0x0100);
             lbDisplay.DrawColour = 87;
@@ -1596,19 +1587,27 @@ ubyte show_net_faction_box(struct ScreenBox *p_box)
         draw_text_purple_list2(0, scr_y + 3, gui_strings[394 + i], 0);
         lbDisplay.DrawFlags &= ~0x8000;
 
+        scr_y += tx_height + 7;
+    }
+    lbDisplay.DrawFlags = 0;
+
+    // input
+    scr_y = 16;
+    for (i = 0; i < 3; i++)
+    {
         if (mouse_down_over_box_coords(text_window_x1, text_window_y1 - 2,
            text_window_x2, text_window_y1 + scr_y + tx_height + 2))
         {
             if (lbDisplay.LeftButton)
             {
               lbDisplay.LeftButton = 0;
-              byte_181183 = i;
+              login_control[0].Faction = i;
               net_schedule_player_faction_change_sync();
             }
         }
-        scr_y += tx_height + 9;
+        scr_y += tx_height + 7;
     }
-    lbDisplay.DrawFlags = 0;
+
     return 0;
 }
 
@@ -1653,9 +1652,9 @@ ubyte show_net_team_box(struct ScreenBox *p_box)
     scr_y = 13;
     for (i = 0; i < 4; i++)
     {
-        if (byte_181189 == i + 1)
+        if (login_control[0].Team == i + 1)
         {
-            lbDisplay.DrawFlags = 0x140;
+            lbDisplay.DrawFlags = 0x0100|0x0040;
             lbDisplay.DrawColour = 87;
         }
         else
@@ -1666,22 +1665,30 @@ ubyte show_net_team_box(struct ScreenBox *p_box)
         draw_text_purple_list2(0, scr_y + 2, gui_strings[397 + i], 0);
         lbDisplay.DrawFlags &= ~0x8000;
 
+        scr_y += tx_height + 5;
+    }
+    lbDisplay.DrawFlags = 0;
+
+    // input
+    scr_y = 13;
+    for (i = 0; i < 4; i++)
+    {
         if (mouse_down_over_box_coords(text_window_x1, text_window_y1 + scr_y - 2,
            text_window_x2, text_window_y1 + scr_y + tx_height + 2))
         {
             if (lbDisplay.LeftButton)
             {
               lbDisplay.LeftButton = 0;
-              if (byte_181189 == i + 1)
-                  byte_181189 = 0;
+              if (login_control[0].Team == i + 1)
+                  login_control[0].Team = 0;
               else
-                  byte_181189 = i + 1;
+                  login_control[0].Team = i + 1;
               net_schedule_player_team_change_sync();
             }
         }
         scr_y += tx_height + 5;
     }
-    lbDisplay.DrawFlags = 0;
+
     return 0;
 }
 
@@ -1734,7 +1741,7 @@ ubyte show_net_groups_box(struct ScreenBox *p_box)
 
     scr_y = 19;
     lbDisplay.DrawFlags = Lb_TEXT_HALIGN_CENTER;
-    if (login_control__State == 5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
         text = net_group_name_to_gtext(nsvc.S.Name);
         draw_text_purple_list2(0, scr_y, text, 0);
@@ -1749,7 +1756,7 @@ ubyte show_net_groups_box(struct ScreenBox *p_box)
             {
                 p_nsession = &unkstruct04_arr[i].Session;
 
-                if (byte_15516C == i)
+                if (selected_net_session == i)
                 {
                     lbDisplay.DrawFlags = (Lb_TEXT_HALIGN_CENTER | Lb_TEXT_ONE_COLOR);
                     lbDisplay.DrawColour = 87;
@@ -1769,10 +1776,10 @@ ubyte show_net_groups_box(struct ScreenBox *p_box)
                     if (lbDisplay.LeftButton)
                     {
                         lbDisplay.LeftButton = 0;
-                        if (byte_15516C == i)
-                            byte_15516C = -1;
+                        if (selected_net_session == i)
+                            selected_net_session = -1;
                         else
-                            byte_15516C = i;
+                            selected_net_session = i;
                     }
                 }
                 scr_y += tx_height + 4;
@@ -1783,11 +1790,11 @@ ubyte show_net_groups_box(struct ScreenBox *p_box)
     if (net_local_player_hosts_the_game())
     {
         net_INITIATE_button.DrawFn(&net_INITIATE_button);
-        if (byte_15516D != -1) {
+        if (selected_net_user != -1) {
             unkn8_EJECT_button.DrawFn(&unkn8_EJECT_button);
         }
     }
-    if ((byte_15516C != -1) || (login_control__State == 5))
+    if ((selected_net_session != -1) || (login_control[0].State == LognCt_NetStarted))
     {
         net_groups_LOGON_button.DrawFn(&net_groups_LOGON_button);
     }
@@ -1808,17 +1815,17 @@ int refresh_users_in_net_game(void)
         ret = LbNetworkPlayerName(locstr, plyr);
         if (ret != Lb_SUCCESS)
         {
-            unkn2_names[plyr][0] = '\0';
+            net_player_names[plyr][0] = '\0';
             ingame.InNetGame_UNSURE &= ~(1 << plyr);
             continue;
         }
         if (locstr[0] == '\0')
         {
-            unkn2_names[plyr][0] = '\0';
+            net_player_names[plyr][0] = '\0';
             ingame.InNetGame_UNSURE &= ~(1 << plyr);
             continue;
         }
-        strncpy(unkn2_names[plyr], locstr, sizeof(unkn2_names[0]));
+        net_player_name_set(plyr, locstr);
         n++;
     }
     LOGSYNC("Net players %d", n);
@@ -1831,6 +1838,12 @@ ubyte show_net_users_box(struct ScreenBox *p_box)
     short plyr;
     short scr_x, scr_y;
     short tx_width, tx_height;
+
+    // data refresh before draw
+    if (login_control[0].State == LognCt_NetStarted)
+    {
+        refresh_users_in_net_game();
+    }
 
     my_set_text_window(p_box->X + 4, p_box->Y + 4, p_box->Width - 8, p_box->Height - 8);
     if ((p_box->Flags & 0x1000) == 0)
@@ -1862,18 +1875,16 @@ ubyte show_net_users_box(struct ScreenBox *p_box)
     lbFontPtr = small_med_font;
     tx_height = my_char_height('A');
     scr_y = 18;
-    if (login_control__State == 5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
-        refresh_users_in_net_game();
-
         for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++)
         {
-            text = unkn2_names[plyr];
+            text = net_player_names[plyr];
             if (text[0] == '\0')
             {
                 continue;
             }
-            if (byte_15516D == plyr)
+            if (selected_net_user == plyr)
             {
                 lbDisplay.DrawFlags = Lb_TEXT_ONE_COLOR;
                 lbDisplay.DrawColour = 87;
@@ -1890,39 +1901,25 @@ ubyte show_net_users_box(struct ScreenBox *p_box)
             draw_text_purple_list2(scr_x, scr_y + 3, text, 0);
             lbDisplay.DrawFlags &= ~0x8000;
 
-            text = gui_strings[394 + group_types[plyr]];
+            text = gui_strings[394 + group_factions[plyr]];
             scr_x = 139 + ((64 - my_string_width(text)) >> 1);
             draw_text_purple_list2(scr_x, scr_y + 3, text, 0);
-            if (byte_1C5C28[plyr])
+            if (net_player_teams[plyr])
             {
                 struct TbSprite *p_spr, *p_dspr;
                 p_spr = &fe_icons_sprites[138];
-                p_dspr = &fe_icons_sprites[109 + byte_1C5C28[plyr]];
+                p_dspr = &fe_icons_sprites[109 + net_player_teams[plyr]];
                 draw_sprite_purple_list(p_box->X + (112 + p_spr->SWidth) + 4,
                   p_box->Y + 4 + scr_y + 2, p_dspr);
             }
-            if (net_local_player_hosts_the_game())
-            {
-                if (mouse_down_over_box_coords(text_window_x1, text_window_y1 + scr_y + 1,
-                  text_window_x2, text_window_y1 + tx_height + scr_y + 5))
-                {
-                    if (lbDisplay.LeftButton)
-                    {
-                        lbDisplay.LeftButton = 0;
-                        if (byte_15516D == plyr)
-                            byte_15516D = -1;
-                        else
-                            byte_15516D = plyr;
-                    }
-                }
-            }
             scr_y += tx_height + 9;
         }
+
     }
-    else if (byte_15516C != -1)
+    else if (selected_net_session != -1)
     {
         struct TbNetworkPlayer *p_netplyr_lst;
-        p_netplyr_lst = unkstruct04_arr[byte_15516C].Player;
+        p_netplyr_lst = unkstruct04_arr[selected_net_session].Player;
         for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++)
         {
             const char *name;
@@ -1937,6 +1934,32 @@ ubyte show_net_users_box(struct ScreenBox *p_box)
             }
         }
     }
+
+    // input
+    scr_y = 18;
+    if (login_control[0].State == LognCt_NetStarted)
+    {
+        for (plyr = 0; plyr < PLAYERS_LIMIT; plyr++)
+        {
+            if (net_local_player_hosts_the_game())
+            {
+                if (mouse_down_over_box_coords(text_window_x1, text_window_y1 + scr_y + 1,
+                  text_window_x2, text_window_y1 + tx_height + scr_y + 5))
+                {
+                    if (lbDisplay.LeftButton)
+                    {
+                        lbDisplay.LeftButton = 0;
+                        if (selected_net_user == plyr)
+                            selected_net_user = -1;
+                        else
+                            selected_net_user = plyr;
+                    }
+                }
+            }
+            scr_y += tx_height + 9;
+        }
+    }
+
     return 0;
 }
 
@@ -1964,11 +1987,11 @@ int net_unkn_func_30(void)
         net_sessionlist_update_latest_one();
         net_sessionlist_remove_old();
     }
-    preval = byte_15516C;
-    if (byte_15516C == -1 && byte_1C6D48)
-        byte_15516C = 0;
+    preval = selected_net_session;
+    if (selected_net_session == -1 && byte_1C6D48)
+        selected_net_session = 0;
     if (byte_1C6D48 == 0)
-        byte_15516C = -1;
+        selected_net_session = -1;
     return preval;
 }
 
@@ -1977,7 +2000,7 @@ ubyte do_unkn8_EJECT(ubyte click)
     int plyr;
 
     plyr = LbNetworkPlayerNumber();
-    if (byte_15516D == plyr)
+    if (selected_net_user == plyr)
         return 0;
     net_schedule_player_eject_sync();
     return 1;
@@ -2011,7 +2034,7 @@ void show_netgame_unkn_case1(void)
     net_comms_box.DrawFn(&net_comms_box);
     net_grpaint.DrawFn(&net_grpaint);
 
-    if ((login_control__State == 6) && (nsvc.I.Type == NetSvc_IPX)) {
+    if ((login_control[0].State == 6) && (nsvc.I.Type == NetSvc_IPX)) {
         net_unkn_func_30();
     }
 }
@@ -2217,7 +2240,7 @@ void switch_net_screen_boxes_to_execute(void)
     const char *text;
 
     net_INITIATE_button.Text = gui_strings[387];
-    if (byte_1C4A6F)
+    if (net_serial_uses_modem)
         text = gui_strings[520];
     else
         text = gui_strings[388];

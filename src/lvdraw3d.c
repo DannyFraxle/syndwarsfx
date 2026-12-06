@@ -22,13 +22,13 @@
 #include <limits.h>
 #include "bfendian.h"
 #include "bfmath.h"
+#include "bfmemut.h"
 #include "bfplanar.h"
 
 #include "enginbckt.h"
 #include "engincam.h"
 #include "engincolour.h"
 #include "engindrwlstm.h"
-#include "enginfexpl.h"
 #include "enginfloor.h"
 #include "enginlights.h"
 #include "enginpeff.h"
@@ -51,6 +51,7 @@
 #include "scanner.h"
 #include "swlog.h"
 #include "thing.h"
+#include "thing_expld.h"
 #include "thing_onface.h"
 #include "thing_ovmous.h"
 #include "tngcolisn.h"
@@ -65,19 +66,32 @@ struct Range {
 
 /******************************************************************************/
 #define SUPER_QUICK_LIGHTS_MAX (RENDER_AREA_MAX+1)*(RENDER_AREA_MAX+1)
-extern short super_quick_light[(RENDER_AREA_MAX+1)*(RENDER_AREA_MAX+1)];
+short super_quick_light[(RENDER_AREA_MAX+1)*(RENDER_AREA_MAX+1)];
 
 s32 dword_152E50 = 256;
 s32 dword_152E54 = 80;
 s32 dword_152E58 = 410;
 
-extern s32 dword_176CBC;
-extern s32 dword_176CC0;
+s32 dword_176CBC = 0;
 
-extern short word_19CC64;
-extern short word_19CC66;
+short drwfloor_start_cor_x;
+short drwfloor_start_cor_z;
 TbBool nuclear_overexposure = false;
+ubyte byte_1C8444 = 0;
 
+/** Height of the wobbly surface at the given map spot on the given animation
+ * turn.
+ *
+ * Pulled out of shpoint_compute_coord_y() so that the surface can be asked
+ * for the turn being drawn and for the one after it, and placed in between
+ * when a game turn is drawn in more than one frame.
+ */
+static int floor_wobble_at_turn(int elcr_x, int elcr_z, int dvfactor, uint anim_turn)
+{
+    return (waft_table2[(anim_turn + (elcr_x >> 7)) & 0x1F]
+         + waft_table2[(anim_turn + (elcr_z >> 7)) & 0x1F]
+         + waft_table2[(32 * anim_turn / dvfactor) & 0x1F]) >> 3;
+}
 
 int shpoint_compute_coord_y(struct ShEnginePoint *p_sp, struct MyMapElement *p_mapel, int elcr_x, int elcr_z, int mag)
 {
@@ -88,58 +102,70 @@ int shpoint_compute_coord_y(struct ShEnginePoint *p_sp, struct MyMapElement *p_m
         elcr_y = 0;
         p_sp->ReflShade = 0;
     }
-    else if ((p_mapel->Flags & 0x10) == 0)
+    else if ((p_mapel->Flags & MEF1_Unkn10) == 0)
     {
         elcr_y = 8 * p_mapel->Alt;
-        if ((p_mapel->Flags & 0x40) != 0)
-            elcr_y += waft_table[render_anim_turn & 0x1F];
+        if ((p_mapel->Flags & MEF1_Unkn40) != 0)
+            elcr_y += waft_between_turns(render_anim_turn);
         p_sp->ReflShade = 0;
     }
     else
     {
         int wobble, dvfactor;
+        uint anim_turn, within_turn;
 
         elcr_y = 8 * p_mapel->Alt;
         dvfactor = 140 + ((bw_rotl32(0x5D3BA6C3, elcr_z >> 8) ^ bw_rotr32(0xA7B4D8AC, elcr_x >> 8)) & 0x7F);
-        wobble = (waft_table2[(render_anim_turn + (elcr_x >> 7)) & 0x1F]
-             + waft_table2[(render_anim_turn + (elcr_z >> 7)) & 0x1F]
-             + waft_table2[(32 * render_anim_turn / dvfactor) & 0x1F]) >> 3;
+        anim_turn = render_anim_turn >> RENDER_ANIM_TURN_SHIFT;
+        within_turn = render_anim_turn & (RENDER_ANIM_TURN_UNIT - 1);
+        wobble = floor_wobble_at_turn(elcr_x, elcr_z, dvfactor, anim_turn);
+        if (within_turn != 0)
+        {
+            int wobble_next;
+
+            wobble_next = floor_wobble_at_turn(elcr_x, elcr_z, dvfactor, anim_turn + 1);
+            wobble += ((wobble_next - wobble) * (int)within_turn) / RENDER_ANIM_TURN_UNIT;
+        }
         elcr_y += mag * wobble;
-        p_sp->ReflShade = (wobble + 32) << 9;
+        p_sp->ReflShade = (wobble + 32) << 2;
     }
+    // Keep edges of the map black
+    if ((elcr_x <= 0) || (elcr_z <= 0) || (elcr_x >= MAP_COORD_WIDTH-1) || (elcr_z >= MAP_COORD_HEIGHT-1))
+        p_sp->ReflShade = 0;
+
     return elcr_y;
 }
 
-/** Compute shade value for drawing given map element.
+/** Compute shade value for drawing given shaded engine point.
  */
-short shpoint_compute_shade(struct ShEnginePoint *p_sp, struct MyMapElement *p_mapel, short *p_sqlight)
+static short calculate_shpoint_shade(short ambient, ushort first_light, short *p_sqlight)
 {
-    int shd;
+    int shade;
 
-    shd = (p_mapel->Ambient << 7) + p_sp->ReflShade + 256 + (*p_sqlight << 8);
-    shd += cummulate_shade_from_quick_lights(p_mapel->Shade);
-    if (shd > 0x7E00)
-        shd = 0x7F00;
-    return shd;
+    shade = (ambient << 7) + (*p_sqlight << 8);
+    shade += cummulate_shade_from_quick_lights(first_light);
+    if (shade > 0x7E00)
+        shade = 0x7F00;
+    return shade;
 }
 
-/** Compute shade value for map element, fading to black beyond some range.
+/** Compute shade value for shaded engine point, fading to black beyond some range.
  */
-short shpoint_compute_shade_fading(struct ShEnginePoint *p_sp, struct MyMapElement *p_mapel, int dist)
+static short calculate_shpoint_shade_fading(short ambient, ushort first_light, int dist)
 {
-    int shd;
+    int shade;
 
-    shd = (p_mapel->Ambient << 7) + p_sp->ReflShade + 256;
-    shd += cummulate_shade_from_quick_lights(p_mapel->Shade);
+    shade = (ambient << 7);
+    shade += cummulate_shade_from_quick_lights(first_light);
     if (dist > 3000) {
         if (3512 - dist > 0)
-            shd = ((3512 - dist) * shd) >> 9;
+            shade = ((3512 - dist) * shade) >> 9;
         else
-            shd = 0;
+            shade = 0;
     }
-    if (shd > 0x7E00)
-        shd = 0x7F00;
-    return shd;
+    if (shade > 0x7E00)
+        shade = 0x7F00;
+    return shade;
 }
 
 void screen_position_face_render_null_callback(
@@ -228,7 +254,7 @@ void screen_sorted_sprite_persn_render_callback(ushort sspr)
                 p_owntng = NULL;
         }
         if ((p_owntng != NULL) && (p_owntng->U.UPerson.CurrentWeapon != WEP_CLONESHLD)) {
-            check_mouse_over_unkn2(sspr, p_owntng);
+            check_mouse_over_netgame_enemy(sspr, p_owntng);
         }
     }
 }
@@ -298,6 +324,7 @@ int lvdraw_fill_ranges_x(int slt_zmin, struct Range *ranges_x, struct TbPoint *b
             int base_fcx;
             int x_cur;
 
+            base_fcx = 0;
             while (z_cur == bound_pts[slt1].y)
             {
               int x_tmp;
@@ -317,6 +344,7 @@ int lvdraw_fill_ranges_x(int slt_zmin, struct Range *ranges_x, struct TbPoint *b
             int base_fcx;
             int x_cur;
 
+            base_fcx = 0;
             while (z_cur == bound_pts[slt2].y)
             {
               int x_tmp;
@@ -533,7 +561,9 @@ void fill_floor_tile_pos_and_shade(struct FloorTile *p_floortl, struct MyMapElem
     p_floortl->X[pt] = p_sp->X;
     p_floortl->Y[pt] = p_sp->Y;
     if (p_sp->Shade < 0) {
-        p_sp->Shade = shpoint_compute_shade(p_sp, p_mapel, p_sqlight);
+        short ambient;
+        ambient = p_mapel->Ambient + p_sp->ReflShade + 2;
+        p_sp->Shade = calculate_shpoint_shade(ambient, p_mapel->Shade, p_sqlight);
     }
     p_floortl->Shade[pt] = p_sp->Shade;
     p_mapel->ShadeR = p_sp->Shade >> 9;
@@ -545,12 +575,29 @@ void fill_floor_tile_pos_and_shade_fading(struct FloorTile *p_floortl, struct My
     p_floortl->X[pt] = p_dsp->X;
     p_floortl->Y[pt] = p_dsp->Y;
     if (p_dsp->Shade < 0) {
+        short ambient;
         //TODO why do we use p_ssp->ReflShade instead of using only one ShEnginePoint (the p_dsp)?
         // is ReflShade unset in the other ShEnginePoint?
-        p_dsp->Shade = shpoint_compute_shade_fading(p_ssp, p_mapel, p_dsp->Depth);
+        ambient = p_mapel->Ambient + p_ssp->ReflShade + 2;
+        p_dsp->Shade = calculate_shpoint_shade_fading(ambient, p_mapel->Shade, p_dsp->Depth);
     }
     p_floortl->Shade[pt] = p_dsp->Shade;
     p_mapel->ShadeR = p_dsp->Shade >> 9;
+}
+
+struct MyMapElement *map_element_for_clipped_cords(int map_x, int map_z)
+{
+    if (map_x < 0)
+        map_x = 0;
+    else if (map_x >= MAP_COORD_WIDTH)
+        map_x = MAP_COORD_WIDTH - 1;
+
+    if (map_z < 0)
+        map_z = 0;
+    else if (map_z >= MAP_COORD_HEIGHT)
+        map_z = MAP_COORD_HEIGHT - 1;
+
+    return &game_my_big_map[MAP_TILE_WIDTH * MAPCOORD_TO_TILE(map_z) + MAPCOORD_TO_TILE(map_x)];
 }
 
 void lvdraw_do_floor(void)
@@ -561,97 +608,116 @@ void lvdraw_do_floor(void)
     return;
 #endif
     struct ShEnginePoint loc_unknarrD[(RENDER_AREA_MAX+1)*4];
+    struct MyMapElement loc_mapel;
     int shift_a, shift_b;
     int elcr_z, elpv_z; // Coord Z for current and previous map element
     short *p_sqlight;
 
-    word_19CC64 = (engn_xc & 0xFF00) - (render_area_a << 7);
-    word_19CC66 = (engn_zc & 0xFF00) - (render_area_b << 7);
-    if (word_19CC66 < 0)
-        word_19CC66 = 0;
-    p_sqlight = super_quick_light;
+    drwfloor_start_cor_x = (engn_xc & 0xFF00) - (render_area_a << 7);
+    drwfloor_start_cor_z = (engn_zc & 0xFF00) - (render_area_b << 7);
+    if (drwfloor_start_cor_z < 0)
+        drwfloor_start_cor_z = 0;
 
-    elcr_z = word_19CC66;
+    LbMemorySet(&loc_mapel, '\0', sizeof(loc_mapel));
+
+    elcr_z = drwfloor_start_cor_z;
     shift_b = 0;
     { // Separate first row from the rest as it has no previous
         struct MyMapElement *p_mapel;
         struct ShEnginePoint *p_spcr;
         int elcr_x;
 
-        p_spcr = &loc_unknarrD[shift_b & 1];
-        shift_a = 0;
-        elcr_x = word_19CC64;
-        p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (elcr_z >> 8) + (elcr_x >> 8)];
+        if (elcr_z >= MAP_COORD_HEIGHT)
+            elcr_z = MAP_COORD_HEIGHT - 1;
 
+        p_sqlight = &super_quick_light[shift_b * render_area_a];
+        p_spcr = &loc_unknarrD[(shift_b) & 1];
+        shift_a = 0;
+        elcr_x = drwfloor_start_cor_x;
         while (shift_a < render_area_a + 1)
         {
             int elcr_y;
+            short ambient;
 
+            p_mapel = map_element_for_clipped_cords(elcr_x, elcr_z);
             elcr_y = shpoint_compute_coord_y(p_spcr, p_mapel, elcr_x, elcr_z, 4);
             transform_shpoint(p_spcr, elcr_x - engn_xc, elcr_y - 8 * engn_yc, elcr_z - engn_zc);
-            p_spcr->Shade = shpoint_compute_shade(p_spcr, p_mapel, p_sqlight);
 
+            ambient = p_mapel->Ambient + p_spcr->ReflShade + 2;
+            p_spcr->Shade = calculate_shpoint_shade(ambient, p_mapel->Shade, p_sqlight);
+
+            p_sqlight++;
             p_spcr += 2;
-            p_mapel++;
             shift_a++;
             elcr_x += TILE_TO_MAPCOORD(1, 0);
         }
+        shift_b++;
+        elpv_z = elcr_z;
+        elcr_z += TILE_TO_MAPCOORD(1, 0);
     }
 
-    elpv_z = elcr_z;
-    elcr_z += TILE_TO_MAPCOORD(1, 0);
-    shift_b++;
-    while (shift_b < render_area_b && elcr_z < 0x8000)
+    while (shift_b < render_area_b && elcr_z <= MAP_COORD_HEIGHT)
     {
         struct MyMapElement *p_mapel;
         struct ShEnginePoint *p_spcr;
         struct ShEnginePoint *p_spnx;
-        int elcr_x;
+        int elcr_x, elpv_x;
+
+        if (elcr_z >= MAP_COORD_HEIGHT)
+            elcr_z = MAP_COORD_HEIGHT - 1;
 
         p_spcr = &loc_unknarrD[(shift_b) & 1];
         shift_a = 0;
-        elcr_x = word_19CC64;
-        p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (elcr_z >> 8) + (elcr_x >> 8)];
-
+        elcr_x = drwfloor_start_cor_x;
         while (shift_a < render_area_a + 1)
         {
             int elcr_y;
 
+            p_mapel = map_element_for_clipped_cords(elcr_x, elcr_z);
             elcr_y = shpoint_compute_coord_y(p_spcr, p_mapel, elcr_x, elcr_z, 4);
             transform_shpoint(p_spcr, elcr_x - engn_xc, elcr_y - 8 * engn_yc, elcr_z - engn_zc);
             p_spcr->Shade = -1;
 
             p_spcr += 2;
-            p_mapel++;
             shift_a++;
             elcr_x += TILE_TO_MAPCOORD(1, 0);
         }
 
+        p_sqlight = &super_quick_light[shift_b * render_area_a];
         p_spnx = &loc_unknarrD[(shift_b + 1) & 1];
         p_spcr = &loc_unknarrD[(shift_b) & 1];
         shift_a = 0;
-        elcr_x = word_19CC64;
+        elpv_x = drwfloor_start_cor_x;
+        if (elpv_x >= MAP_COORD_WIDTH)
+            elpv_x = MAP_COORD_WIDTH - 1;
+        elcr_x = drwfloor_start_cor_x;
         while (shift_a < render_area_a)
         {
             struct FloorTile *p_floortl;
+            struct MyMapElement *p_mapel_p10, *p_mapel_p01, *p_mapel_p11;
             int depth, dpthalt;
             ushort floor_flags2;
             ubyte ditype;
 
             dpthalt = 0;
 
+            if (elcr_x >= MAP_COORD_WIDTH) {
+                elcr_x = MAP_COORD_WIDTH - 1;
+                if (elcr_x == elpv_x) // Do not continue rendering last row to end of screen
+                    break;
+            }
             p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (elpv_z >> 8) + (elcr_x >> 8)];
 
             if ( (((p_spcr[2].Flags | p_spnx[2].Flags | p_spcr[0].Flags | p_spnx[0].Flags) & 0x20) != 0)
               || (((p_spnx[2].Flags & p_spcr[0].Flags & p_spnx[0].Flags & p_spcr[2].Flags) & 0x0F) != 0)
-              || (elcr_x <= 0) || (elcr_x >= MAP_COORD_WIDTH)
-              || (elcr_z <= 0) || (elcr_z >= MAP_COORD_HEIGHT)
+              || (elcr_x < 0) || (elcr_z < 0)
               || ((game_perspective != ProjM_IsomNoBuildng) && ((p_mapel->Flags & 0x80) != 0)))
             {
                 p_sqlight++;
                 p_spcr += 2;
                 p_spnx += 2;
                 shift_a++;
+                elpv_x = elcr_x;
                 elcr_x += TILE_TO_MAPCOORD(1, 0);
                 continue;
             }
@@ -698,19 +764,32 @@ void lvdraw_do_floor(void)
                 break;
             }
 
-            fill_floor_tile_pos_and_shade(p_floortl, p_mapel, 0, p_sqlight, p_spnx);
+            p_mapel_p10 = p_mapel + 1;
+            p_mapel_p01 = p_mapel + MAP_TILE_WIDTH;
+            p_mapel_p11 = p_mapel + MAP_TILE_WIDTH + 1;
+            if (elcr_z == MAP_COORD_HEIGHT - 1) {
+                p_mapel_p01 = &loc_mapel;
+                p_mapel_p11 = &loc_mapel;
+            }
+            if (elcr_x == MAP_COORD_WIDTH - 1) {
+                p_mapel_p10 = &loc_mapel;
+                p_mapel_p11 = &loc_mapel;
+            }
+
+            fill_floor_tile_pos_and_shade(p_floortl, p_mapel,     0, p_sqlight, p_spnx);
 
             p_spnx += 2;
             p_sqlight += 1;
-            fill_floor_tile_pos_and_shade(p_floortl, p_mapel + 1, 1, p_sqlight, p_spnx);
+            fill_floor_tile_pos_and_shade(p_floortl, p_mapel_p10, 1, p_sqlight, p_spnx);
 
             p_spcr += 2;
             p_sqlight += render_area_a;
-            fill_floor_tile_pos_and_shade(p_floortl, p_mapel + MAP_TILE_WIDTH + 1, 2, p_sqlight, p_spcr);
+            fill_floor_tile_pos_and_shade(p_floortl, p_mapel_p11, 2, p_sqlight, p_spcr);
 
             p_spcr -= 2;
             p_sqlight -= 1;
-            fill_floor_tile_pos_and_shade(p_floortl, p_mapel + MAP_TILE_WIDTH, 3, p_sqlight, p_spcr);
+            fill_floor_tile_pos_and_shade(p_floortl, p_mapel_p01, 3, p_sqlight, p_spcr);
+            p_sqlight -= render_area_a;
 
             if (p_mapel->Texture != 0)
             {
@@ -741,15 +820,18 @@ void lvdraw_do_floor(void)
             p_floortl->Flags2 = p_mapel->Flags | floor_flags2;
             p_floortl->Flags2b = p_mapel->Flags2;
             p_floortl->Offset = p_mapel - game_my_big_map;
-            p_floortl->Page = p_mapel->ColumnHead >> 12;
+            //TODO this restricts col_column index to 12 bits
+            p_floortl->TearAround = p_mapel->ColumnHead >> 12;
 
-            p_sqlight += -render_area_a + 1;
+            p_sqlight++;
+            // p_spnx += 2; -- already done earlier
             p_spcr += 2;
             shift_a++;
+            elpv_x = elcr_x;
             elcr_x += TILE_TO_MAPCOORD(1, 0);
         }
         shift_b++;
-        elpv_z += TILE_TO_MAPCOORD(1, 0);
+        elpv_z = elcr_z;
         elcr_z += TILE_TO_MAPCOORD(1, 0);
     }
 }
@@ -757,11 +839,14 @@ void lvdraw_do_floor(void)
 void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang_x, struct Range *ranges_x)
 {
     struct ShEnginePoint loc_unknarrD[(RENDER_AREA_MAX+1)*4];
+    struct MyMapElement loc_mapel;
     int elcr_z, elpv_z; // Coord Z for current and previous map element
     int rn;
 
-    word_19CC64 = (engn_xc & 0xFF00) - (render_area_a << 7);
-    word_19CC66 = (engn_zc & 0xFF00) - (render_area_b << 7);
+    drwfloor_start_cor_x = (engn_xc & 0xFF00) - (render_area_a << 7);
+    drwfloor_start_cor_z = (engn_zc & 0xFF00) - (render_area_b << 7);
+
+    LbMemorySet(&loc_mapel, '\0', sizeof(loc_mapel));
 
     elcr_z = cor_z_beg;
     elpv_z = cor_z_beg - TILE_TO_MAPCOORD(1, 0);
@@ -774,17 +859,18 @@ void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang
 
         elcr_x = smrang_x[rn].beg;
         p_spcr = &loc_unknarrD[2 * (elcr_x >> 8) + ((rn) & 1)];
-        p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (elcr_z >> 8) + (elcr_x >> 8)];
         while (elcr_x <= smrang_x[rn].fin)
         {
             int elcr_y;
+            short ambient;
 
+            p_mapel = map_element_for_clipped_cords(elcr_x, elcr_z);
             elcr_y = shpoint_compute_coord_y(p_spcr, p_mapel, elcr_x, elcr_z, 8);
             transform_shpoint_fpv(p_spcr, elcr_x - engn_xc, elcr_y - 8 * engn_yc, elcr_z - engn_zc);
-            p_spcr->Shade = shpoint_compute_shade_fading(p_spcr, p_mapel, p_spcr->Depth);
+            ambient = p_mapel->Ambient + p_spcr->ReflShade + 2;
+            p_spcr->Shade = calculate_shpoint_shade_fading(ambient, p_mapel->Shade, p_spcr->Depth);
 
             p_spcr += 2;
-            p_mapel++;
             elcr_x += TILE_TO_MAPCOORD(1, 0);
         }
     }
@@ -798,18 +884,17 @@ void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang
 
         elcr_x = smrang_x[rn].beg;
         p_spcr = &loc_unknarrD[2 * (elcr_x >> 8) + (rn & 1)];
-        p_mapel = &game_my_big_map[MAP_TILE_WIDTH * (elcr_z >> 8) + (elcr_x >> 8)];
         while (elcr_x <= smrang_x[rn].fin)
         {
             int elcr_y;
 
+            p_mapel = map_element_for_clipped_cords(elcr_x, elcr_z);
             elcr_y = shpoint_compute_coord_y(p_spcr, p_mapel, elcr_x, elcr_z, 8);
             transform_shpoint_fpv(p_spcr, elcr_x - engn_xc, elcr_y - 8 * engn_yc, elcr_z - engn_zc);
             p_spcr->Shade = -1;
 
             p_spcr += 2;
             elcr_x += TILE_TO_MAPCOORD(1, 0);
-            p_mapel++;
         }
 
         elcr_x = ranges_x[rn].beg;
@@ -819,6 +904,7 @@ void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang
         {
             struct FloorTile *p_floortl;
             struct MyMapElement *p_mapel;
+            struct MyMapElement *p_mapel_p10, *p_mapel_p01, *p_mapel_p11;
             struct ShEnginePoint *p_spad;
             int depth, dpthalt;
             ushort floor_flags2;
@@ -878,16 +964,28 @@ void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang
                 break;
             }
 
+            p_mapel_p10 = p_mapel + 1;
+            p_mapel_p01 = p_mapel + MAP_TILE_WIDTH;
+            p_mapel_p11 = p_mapel + MAP_TILE_WIDTH + 1;
+            if (elcr_z == MAP_COORD_HEIGHT - 1) {
+                p_mapel_p01 = &loc_mapel;
+                p_mapel_p11 = &loc_mapel;
+            }
+            if (elcr_x == MAP_COORD_WIDTH - 1) {
+                p_mapel_p10 = &loc_mapel;
+                p_mapel_p11 = &loc_mapel;
+            }
+
             fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel, p_spnx, 0, p_spnx);
 
             p_spnx += 2;
-            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel + 1, p_spnx, 1, p_spnx);
+            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel_p10, p_spnx, 1, p_spnx);
 
             p_spad = p_spcr + 2;
-            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel + 128 + 1, p_spad, 2, p_spnx);
+            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel_p11, p_spad, 2, p_spnx);
 
             p_spad = p_spcr;
-            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel + 128, p_spad, 3, p_spnx);
+            fill_floor_tile_pos_and_shade_fading(p_floortl, p_mapel_p01, p_spad, 3, p_spnx);
 
             if (p_mapel->Texture != 0)
             {
@@ -898,7 +996,8 @@ void lvdraw_do_floor_flyby(int cor_z_beg, int ranges_x_len, struct Range *smrang
                     p_floortl->Flags = RendVec_mode21;
                 else
                     p_floortl->Flags = RendVec_mode05;
-                p_floortl->Page = (int)(ushort)p_mapel->ColumnHead >> 12;
+                //TODO this restricts col_column index to 12 bits
+                p_floortl->TearAround = p_mapel->ColumnHead >> 12;
             }
             else
             {
@@ -935,6 +1034,7 @@ void apply_super_quick_light(short lx, short lz, ushort b)
     short tile_z_beg, tile_z_end;
     short tile_x, tile_z;
     int mapcor_x, mapcor_z;
+    short sqlight_start_cor_x, sqlight_start_cor_z;
     short ratile_x_beg, ratile_z_beg;
     short ratile_x, ratile_z;
 
@@ -952,21 +1052,26 @@ void apply_super_quick_light(short lx, short lz, ushort b)
     if ((lx <= engn_xc - mapcor_x) || (lx >= engn_xc + mapcor_x))
         return;
 
-    ratile_z_beg = (render_area_b >> 1) - MAPCOORD_TO_TILE(engn_zc);
-    if (ratile_z_beg > 0) // required to avoid shifting light to terrain near map border
-        ratile_z_beg = 0;
-    ratile_z_beg += tile_z_beg;
-    ratile_x_beg = (render_area_a >> 1) - MAPCOORD_TO_TILE(engn_xc);
-    ratile_x_beg += tile_x_beg;
+    // Calculate start in the same way as floor drawing function does it
+    sqlight_start_cor_x = (engn_xc & 0xFF00) - (render_area_a << 7);
+    sqlight_start_cor_z = (engn_zc & 0xFF00) - (render_area_b << 7);
+    if (sqlight_start_cor_z < 0)
+        sqlight_start_cor_z = 0;
+
+
+    ratile_z_beg = tile_z_beg - MAPCOORD_TO_TILE(sqlight_start_cor_z) + 1;
+    ratile_x_beg = tile_x_beg - MAPCOORD_TO_TILE(sqlight_start_cor_x);
     tile_x_end = tile_x_beg + SUPER_QUICK_RADIUS;
     tile_z_end = tile_z_beg + SUPER_QUICK_RADIUS;
 
     for (tile_z = tile_z_beg, ratile_z = ratile_z_beg; tile_z < tile_z_end; tile_z++, ratile_z++)
     {
+        short *p_sqlight;
+
+        p_sqlight = &super_quick_light[render_area_a * ratile_z + ratile_x_beg];
         mapcor_z = TILE_TO_MAPCOORD(tile_z,0);
         for (tile_x = tile_x_beg, ratile_x = ratile_x_beg; tile_x < tile_x_end; tile_x++, ratile_x++)
         {
-            short *p_sqlight;
             int f, dist;
             short intensity;
 
@@ -981,8 +1086,6 @@ void apply_super_quick_light(short lx, short lz, ushort b)
             if (tile_z < 0 || tile_z >= MAP_TILE_HEIGHT)
                 continue;
 
-            p_sqlight = &super_quick_light[ratile_x + render_area_a * ratile_z];
-
             dist = (mapcor_x - lx) * (mapcor_x - lx)
                 + (mapcor_z - lz) * (mapcor_z - lz);
             if (dist > 0)
@@ -993,6 +1096,7 @@ void apply_super_quick_light(short lx, short lz, ushort b)
             if (intensity > 32)
                 intensity = 32;
             *p_sqlight += intensity;
+            p_sqlight++;
         }
     }
 }
@@ -1160,7 +1264,7 @@ void engine_draw_whole_screen_top_down(void)
         draw_hud(p_locplayer->DirectControl[0]);
         fpv_draw_crosshair();
         if (in_network_game)
-            draw_engine_net_text();
+            draw_netplayer_name_text_over_thing();
         if (debug_hud_collision)
             draw_engine_unk3_last(engn_xc, engn_zc);
     }

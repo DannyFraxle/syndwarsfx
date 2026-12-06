@@ -29,24 +29,31 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "bigmap.h"
-#include "bmbang.h"
-#include "building.h"
+#include "engincam.h"
 #include "engincolour.h"
 #include "enginsngtxtr.h"
 #include "engintrns.h"
 #include "enginzoom.h"
-#include "frame_sprani.h"
+
+#include "bigmap.h"
+#include "bmbang.h"
+#include "bmcrater.h"
+#include "building.h"
+#include "campaign.h"
 #include "game.h"
+#include "packet.h"
 #include "game_data.h"
 #include "game_speed.h"
+#include "guitext.h"
 #include "matrix.h"
 #include "network.h"
 #include "thing.h"
 #include "pepgroup.h"
 #include "player.h"
+#include "plyr_net.h"
 #include "research.h"
 #include "thing_search.h"
+#include "tngcolisn.h"
 #include "wadfile.h"
 #include "sound.h"
 #include "swlog.h"
@@ -96,8 +103,6 @@ ushort weapon_tank_rocket_ReFireDelay = 20;
 ubyte weapon_tech_level[33] = {
   0, 1, 1, 3, 3, 5, 6, 2, 4, 3, 3, 2, 4, 4, 255, 5, 7, 8, 1, 255, 9, 6, 6, 255, 8, 7, 5, 2, 6, 7, 5, 255, 255,
 };
-
-ushort weapon_text_index[WEP_TYPES_COUNT] = {0};
 
 ushort weapon_nrg[WEP_TYPES_COUNT] = {
   0, 2, 4, 1, 1, 6, 7, 0,
@@ -465,136 +470,18 @@ const char *weapon_codename(WeaponType wtype)
     return wdefa->Name;
 }
 
-void init_weapon_text(void)
+const char *weapon_full_name(WeaponType wtype)
 {
-    char locstr[512];
-    int weptxt_pos;
-    int totlen;
-    char *s;
-    int i, n;
+    struct Campaign *p_campgn;
+    ushort strid;
 
-    totlen = load_file_alltext("textdata/wms.txt", weapon_text);
-    if (totlen == Lb_FAIL)
-        return;
-    if (totlen >= weapon_text_len) {
-        LOGERR("Insufficient memory for weapon_text - %d instead of %d", weapon_text_len, totlen);
-        totlen = weapon_text_len - 1;
-    }
+    if (wtype >= WEP_TYPES_COUNT)
+        return "";
 
-    // TODO change the format to use our INI parser
-    s = weapon_text;
-    weapon_text[totlen] = '\0';
+    p_campgn = &campaigns[background_type];
+    strid = p_campgn->WeaponsTextIdShift + wtype - 1;
 
-    for (i = 0; i < WEP_TYPES_COUNT; i++) {
-        weapon_text_index[i] = totlen;
-    }
-    for (i = 0; i < MOD_TYPES_COUNT; i++) {
-        cybmod_text_index[i] = totlen;
-    }
-
-    // section_start = s;
-    weptxt_pos = 0;
-
-    s = strchr(s, '[');
-    s++;
-    s = strchr(s, ']'); // position at start of WEAPONS section
-    s++;
-
-    s += 2;
-    while (1)
-    {
-        if (*s == '[')
-            break;
-
-        // Read weapon name
-        n = 0;
-        while ((*s != '\r') && (*s != '\n'))
-        {
-            locstr[n] = *s++;
-            n++;
-        }
-        locstr[n] = '\0';
-        s += 2;
-
-        // Recognize the weapon name
-        for (i = 1; i < WEP_TYPES_COUNT; i++)
-        {
-            const char *codename;
-            codename = weapon_codename(i);
-            if (strcmp(codename, locstr) == 0) {
-                break;
-            }
-        }
-        if (i < WEP_TYPES_COUNT)
-        {
-            weapon_text_index[i] = weptxt_pos;
-
-            while ((*s != '\r') && (*s != '\n')) {
-                weapon_text[weptxt_pos] = *s++;
-                weptxt_pos++;
-            }
-            weapon_text[weptxt_pos] = '\0';
-            weptxt_pos++;
-            s += 2;
-
-            n = weapon_text_index[i];
-            my_preprocess_text(&weapon_text[n]);
-        } else {
-            LOGERR("Weapon name not recognized: \"%s\"", locstr);
-            if (s) s = strpbrk(s, "\r\n");
-            if (s) s += 2;
-        }
-    }
-
-    s = strchr(s, '[');
-    s++;
-    s = strchr(s, ']'); // position at start of MODS section
-    s++;
-
-    s += 2;
-    while (1)
-    {
-        if ((*s == '[') || (*s == '\0'))
-            break;
-
-        // Read mod name
-        n = 0;
-        while ((*s != '\r') && (*s != '\n') && (*s != '\0'))
-        {
-            locstr[n] = *s++;
-            n++;
-        }
-        locstr[n] = '\0';
-        s += 2;
-
-        for (i = 1; i < MOD_TYPES_COUNT; i++)
-        {
-            const char *codename;
-            codename = cybmod_codename(i);
-            if (strcmp(codename, locstr) == 0) {
-                break;
-            }
-        }
-        if (i < MOD_TYPES_COUNT)
-        {
-            cybmod_text_index[i] = weptxt_pos;
-
-            while ((*s != '\r') && (*s != '\n') && (*s != '\0')) {
-                weapon_text[weptxt_pos] = *s++;
-                weptxt_pos++;
-            }
-            weapon_text[weptxt_pos] = '\0';
-            weptxt_pos++;
-            s += 2;
-
-            n = cybmod_text_index[i];
-            my_preprocess_text(&weapon_text[n]);
-        } else {
-            LOGERR("Cyb Mod name not recognized: \"%s\"", locstr);
-            if (s) s = strpbrk(s, "\r\n");
-            if (s) s += 2;
-        }
-    }
+    return gui_strings[strid];
 }
 
 ushort weapon_sprite_index(WeaponType wtype, TbBool enabled)
@@ -746,13 +633,13 @@ ubyte weapon_simultaneous_fire_in_group(WeaponType lead_wtype, WeaponType follwr
     return 1;
 }
 
-TbBool weapons_has_weapon(ulong weapons, WeaponType wtype)
+TbBool weapons_has_weapon(u32 weapons, WeaponType wtype)
 {
-    ulong wepflg = 1 << (wtype-1);
+    u32 wepflg = 1 << (wtype-1);
     return (weapons & wepflg) != 0;
 }
 
-ushort weapons_prev_weapon(ulong weapons, WeaponType last_wtype)
+ushort weapons_prev_weapon(u32 weapons, WeaponType last_wtype)
 {
     WeaponType wtype;
 
@@ -761,14 +648,14 @@ ushort weapons_prev_weapon(ulong weapons, WeaponType last_wtype)
 
     for (wtype = last_wtype - 1; wtype > WEP_NULL; wtype--)
     {
-        ulong wepflg = 1 << (wtype-1);
+        u32 wepflg = 1 << (wtype-1);
         if ((weapons & wepflg) != 0)
             return wtype;
     }
     return 0;
 }
 
-ushort weapons_count_used_slots(ulong weapons)
+ushort weapons_count_used_slots(u32 weapons)
 {
     ushort used_slots;
     WeaponType wtype;
@@ -782,7 +669,7 @@ ushort weapons_count_used_slots(ulong weapons)
     return used_slots;
 }
 
-void weapons_remove_weapon(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
+void weapons_remove_weapon(u32 *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
 {
     ushort fp;
 
@@ -793,7 +680,7 @@ void weapons_remove_weapon(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks
         p_fourpacks->Amount[fp] = 0;
 }
 
-TbBool weapons_remove_one_from_npc(ulong *p_weapons, WeaponType wtype)
+TbBool weapons_remove_one_from_npc(u32 *p_weapons, WeaponType wtype)
 {
     ushort fp;
     TbBool was_last;
@@ -811,7 +698,7 @@ TbBool weapons_remove_one_from_npc(ulong *p_weapons, WeaponType wtype)
     return true;
 }
 
-TbBool weapons_remove_one(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
+TbBool weapons_remove_one(u32 *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
 {
     ushort fp;
     TbBool was_last;
@@ -834,7 +721,7 @@ TbBool weapons_remove_one(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks,
  * Player struct contains dumb own array rather than uniform WeaponsFourPack, so it requires
  * this special function. To be removed when possible.
  */
-TbBool weapons_remove_one_for_player(ulong *p_weapons,
+TbBool weapons_remove_one_for_player(u32 *p_weapons,
   ubyte p_plfourpacks[][4], ushort plagent, WeaponType wtype)
 {
     ushort fp;
@@ -854,7 +741,28 @@ TbBool weapons_remove_one_for_player(ulong *p_weapons,
     return true;
 }
 
-TbBool weapons_add_one(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
+TbBool weapons_add_one_for_npc(u32 *p_weapons, WeaponType wtype)
+{
+    ushort fp;
+    TbBool is_first;
+
+    is_first = ((*p_weapons & (1 << (wtype-1))) == 0);
+
+    fp = weapon_fourpack_index(wtype);
+    if (fp < WFRPK_COUNT) {
+        // Always allow - fourpack count is not preserved for NPCs
+    } else {
+        if (!is_first)
+            return false;
+    }
+
+    if (is_first)
+        *p_weapons |= (1 << (wtype-1));
+
+    return true;
+}
+
+TbBool weapons_add_one(u32 *p_weapons, struct WeaponsFourPack *p_fourpacks, WeaponType wtype)
 {
     ushort fp;
     TbBool is_first;
@@ -888,7 +796,7 @@ TbBool weapons_add_one(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks, We
  * Player struct contains dumb own array rather than uniform WeaponsFourPack, so it requires
  * this special function. To be removed when possible.
  */
-TbBool weapons_add_one_for_player(ulong *p_weapons,
+TbBool weapons_add_one_for_player(u32 *p_weapons,
   ubyte p_plfourpacks[][4], ushort plagent, WeaponType wtype)
 {
     ushort fp;
@@ -919,7 +827,7 @@ TbBool weapons_add_one_for_player(ulong *p_weapons,
     return true;
 }
 
-void sanitize_weapon_quantities(ulong *p_weapons, struct WeaponsFourPack *p_fourpacks)
+void sanitize_weapon_quantities(u32 *p_weapons, struct WeaponsFourPack *p_fourpacks)
 {
     WeaponType wtype;
     ushort n_weapons;
@@ -1072,12 +980,47 @@ TbBool current_weapon_has_targetting(struct Thing *p_person)
     return weapon_has_targetting(wtype);
 }
 
-ubyte find_nth_weapon_held(ushort index, ubyte n)
+WeaponType find_nth_weapon_held(ThingIdx person, ubyte n)
 {
+#if 0
     char ret;
     asm volatile ("call ASM_find_nth_weapon_held\n"
-        : "=r" (ret) : "a" (index), "d" (n));
+        : "=r" (ret) : "a" (person), "d" (n));
     return ret;
+#endif
+    struct Thing *p_person;
+    u32 weapons;
+    WeaponType wtype;
+    ubyte count;
+
+    if (person > THINGS_LIMIT)
+        return 0;
+    if (person <= 0)
+        return 0;
+
+    p_person = &things[person];
+    if (p_person->State == PerSt_PERSON_BURNING)
+        return 0;
+    if ((p_person->Flag & TngF_Destroyed) != 0)
+        return 0;
+
+    weapons = p_person->U.UPerson.WeaponsCarried & ~(1 << (WEP_ENERGYSHLD-1));
+
+    wtype = WEP_NULL;
+    count = 0;
+    while (1)
+    {
+        if (count >= n)
+            break;
+        wtype++;
+        if (wtype >= WEP_TYPES_COUNT)
+            break;
+        if (weapons_has_weapon(weapons, wtype))
+            count++;
+    }
+    if (count == n)
+        return wtype;
+    return 0;
 }
 
 ulong person_carried_weapons_pesuaded_sell_value(struct Thing *p_person)
@@ -1223,18 +1166,101 @@ void player_agent_set_weapon_quantities_proper(struct Thing *p_person)
     }
 }
 
+/** Alter target coordinates due to weapon shooting inaccuracy.
+ */
 void weapon_sweep(struct Thing *p_owner, int *vx, int *vy, int *vz)
 {
+#if 0
     asm volatile ("call ASM_weapon_sweep\n"
         : : "a" (p_owner), "d" (vx), "b" (vy), "c" (vz));
+    return;
+#endif
+    int spread;
+    struct MapCoords own_cor;
+    int dist;
+    int angle, noise, nsangle;
+
+    spread = calc_person_heavy_weapon_spread(p_owner);
+    if (spread < 10)
+        return;
+
+    own_cor.X = PRCCOORD_TO_MAPCOORD(p_owner->X);
+    own_cor.Y = PRCCOORD_TO_MAPCOORD(p_owner->Y);
+    own_cor.Z = PRCCOORD_TO_MAPCOORD(p_owner->Z);
+
+    dist = map_distance_coords_fast(own_cor.X, own_cor.Y, own_cor.Z, *vx, *vy, *vz);
+
+    angle = arctan(*vx - own_cor.X, own_cor.Z - *vz);
+
+    // higher bits of deviation are not really random, making
+    // a sweep within the code as game turn increases
+    noise = ((p_owner->ThingOffset + gameturn) << 4) % (2 * spread);
+    // lower bits - those are random
+    noise += (LbRandomAnyShort() & 0x1f) - 0x10;
+    // allow only deviations in range (-spread/2 .. spread/2)
+    if (noise > spread)
+        noise = 2 * spread - noise;
+    noise -= spread >> 1;
+
+    nsangle = (angle + noise) & LbFPMath_AngleMask;
+
+    *vx = own_cor.X + ((dist * lbSinTable[nsangle]) >> 16);
+    *vz = own_cor.Z + ((dist * lbSinTable[nsangle + LbFPMath_PI/2]) >> 16);
 }
 
 struct SimpleThing *init_spark(int x, int y, int z)
 {
+#if 0
     struct SimpleThing *ret;
     asm volatile ("call ASM_init_spark\n"
         : "=r" (ret) : "a" (x), "d" (y), "b" (z));
     return ret;
+#endif
+    struct SimpleThing *p_sthing;
+    ThingIdx thing;
+    int angle1, angle2;
+    int vec_X, vec_Y, vec_Z;
+
+    if ((x < 0) || (x >= MAP_COORD_WIDTH))
+        return NULL;
+    if ((z < 0) || (z >= MAP_COORD_HEIGHT))
+        return NULL;
+
+    // limit sparks to player view area - use future value of Radius for size
+    if (!in_network_game && (pktrec_mode == PktR_NONE)) {
+        if (!area_overlaps_render_area(x, z, (5 * overall_scale) >> 8))
+            return NULL;
+    }
+
+    angle1 = LbRandomAnyShort() & LbFPMath_AngleMask;
+    vec_X = lbSinTable[angle1] >> 8;
+    vec_Y = lbSinTable[angle1 + LbFPMath_PI/2] >> 8;
+
+    angle2 = LbRandomAnyShort() & LbFPMath_AngleMask;
+    vec_Z = lbSinTable[angle2] >> 8;
+
+    if (sthings_used > STHINGS_LIMIT - 5)
+        return NULL;
+
+    thing = get_new_sthing();
+    if (thing == 0)
+        return NULL;
+
+    p_sthing = &sthings[thing];
+    p_sthing->X = MAPCOORD_TO_PRCCOORD(x,0);
+    p_sthing->Z = MAPCOORD_TO_PRCCOORD(z,0);
+    p_sthing->Y = MAPCOORD_TO_PRCCOORD(y,0);
+    p_sthing->U.UEffect.VX = vec_X * 8;
+    p_sthing->U.UEffect.VY = vec_Y * 2;
+    p_sthing->U.UEffect.VZ = vec_Z * 8;
+    add_node_sthing(thing);
+    p_sthing->Type = SmTT_SPARK;
+    p_sthing->Radius = 5;
+    p_sthing->Timer1 = 20;
+    p_sthing->Flag = TngF_Unkn0004;
+    p_sthing->Object = colour_lookup[ColLU_RED];
+
+    return p_sthing;
 }
 
 void elec_hit_building(int x, int y, int z, short col)
@@ -1245,10 +1271,30 @@ void elec_hit_building(int x, int y, int z, short col)
 
 void init_shoot_recoil(struct Thing *p_person, short vx, short vy, short vz)
 {
-#if 1
+#if 0
     asm volatile ("call ASM_init_shoot_recoil\n"
         : : "a" (p_person), "d" (vx), "b" (vy), "c" (vz));
+    return;
 #endif
+    int angle, octant;
+
+    angle = arctan(vx, -vz);
+    octant = ((angle >> 8) + 4) & 7;
+
+    if ((p_person->Flag2 & TgF2_ExistsOffMap) != 0)
+        return;
+    if ((p_person->Flag & TngF_WepRecoil) != 0)
+        return;
+
+    p_person->U.UPerson.RecoilTimer = 3;
+    p_person->U.UPerson.RecoilDir = angle >> 3;
+
+    if (p_person->U.UPerson.AnimMode != ANIM_PERS_PUSH_BACK)
+        p_person->U.UPerson.OldAnimMode = p_person->U.UPerson.AnimMode;
+    p_person->U.UPerson.Angle = octant;
+    set_person_anim_mode(p_person, ANIM_PERS_PUSH_BACK);
+
+    p_person->Flag |= TngF_WepRecoil;
 }
 
 TbBool thing_fire_shot_start_position(struct M31 *prc_beg_pt, struct Thing *p_owner, WeaponType wtype, ushort barrel)
@@ -1887,6 +1933,7 @@ void init_laser_6shot(struct Thing *p_person, ushort timer)
     struct Thing *p_target;
     struct Thing *p_thing;
     ThingIdx thing;
+    short i;
     ushort group, n_targets;
     ushort range;
     WeaponType wtype;
@@ -1901,9 +1948,10 @@ void init_laser_6shot(struct Thing *p_person, ushort timer)
     group = p_target->U.UPerson.EffectiveGroup & PEOPLE_GROUPS_INDEX_MASK;
     init_laser(p_person, timer);
 
+    assert(group < PEOPLE_GROUPS_LIMIT);
     n_targets = 0;
     thing = same_type_head[256 + group];
-    for (; thing != 0; thing = p_thing->LinkSameGroup)
+    for (i = 0; thing > 0; thing = p_thing->LinkSameGroup, i++)
     {
         if (n_targets >= 5)
             break;
@@ -1973,15 +2021,15 @@ void persons_taser_affecting_things(struct Thing *p_person)
     {
         for (dt_z = -1; dt_z < 1; dt_z++)
         {
-            ulong k;
+            uint k;
             ThingIdx thing;
             short tile_x, tile_z;
 
             tile_x = MAPCOORD_TO_TILE(cor_x) + dt_x;
-            if (tile_x <= 0 && tile_x >= 128)
+            if (tile_x <= 0 && tile_x >= MAP_TILE_WIDTH)
                 continue;
             tile_z = MAPCOORD_TO_TILE(cor_z) + dt_z;
-            if (tile_z <= 0 && tile_z >= 128)
+            if (tile_z <= 0 && tile_z >= MAP_TILE_HEIGHT)
                 continue;
             thing = get_mapwho_thing_index(tile_x, tile_z);
             k = 0;
@@ -2013,9 +2061,12 @@ void persons_taser_affecting_things(struct Thing *p_person)
                     }
                     thing = p_thing->Next;
                 }
-                if (k >= 400) //TODO replace with MAX_THINGS_ON_TILE
-                    break;
                 k++;
+                if (k >= MAX_THINGS_ON_TILE) {
+                    bad_mapwho_tl_x = tile_x;
+                    bad_mapwho_tl_z = tile_z;
+                    break;
+                }
             }
         }
     }
@@ -2142,30 +2193,169 @@ void init_rocket(struct Thing *p_owner)
     shot_alerts_peeps(p_shot);
 }
 
-void init_razor_wire(struct Thing *p_person, ubyte flag)
+static TbBool person_moved_lay_wire(struct Thing *p_person, struct Thing *p_wire)
 {
+    return  (p_wire->VX != PRCCOORD_TO_MAPCOORD(p_person->X))
+     || (p_wire->VY != PRCCOORD_TO_MAPCOORD(p_person->Y))
+     || (p_wire->VZ != PRCCOORD_TO_MAPCOORD(p_person->Z));
+}
+
+static TbBool razor_wire_length_too_small(struct Thing *p_wire)
+{
+    return  (p_wire->VX == PRCCOORD_TO_MAPCOORD(p_wire->X))
+     && (p_wire->VY == PRCCOORD_TO_MAPCOORD(p_wire->Y))
+     && (p_wire->VZ == PRCCOORD_TO_MAPCOORD(p_wire->Z));
+}
+
+static void update_razor_wire_end_to_thing(struct Thing *p_wire, struct Thing *p_thing)
+{
+    p_wire->VX = PRCCOORD_TO_MAPCOORD(p_thing->X);
+    p_wire->VY = PRCCOORD_TO_MAPCOORD(p_thing->Y);
+    p_wire->VZ = PRCCOORD_TO_MAPCOORD(p_thing->Z);
+    p_wire->U.UEffect.Group = p_thing->U.UPerson.EffectiveGroup;
+}
+
+void init_razor_wire(struct Thing *p_person, ubyte subtype)
+{
+#if 0
     asm volatile ("call ASM_init_razor_wire\n"
-        : : "a" (p_person), "d" (flag));
+        : : "a" (p_person), "d" (subtype));
+    return;
+#endif
+    struct Thing *p_wire;
+    ThingIdx wiretng;
+
+    wiretng = get_new_thing();
+    if (wiretng == 0)
+        return;
+
+    p_wire = &things[wiretng];
+    p_wire->Type = TT_RAZOR_WIRE;
+    p_wire->Flag = TngF_Unkn0004;
+    p_wire->SubType = subtype;
+    p_wire->X = p_person->X;
+    p_wire->Z = p_person->Z;
+    p_wire->Y = p_person->Y;
+    p_wire->Health = -100;
+    p_wire->Owner = p_person->ThingOffset;
+    p_person->U.UPerson.SpecialOwner = wiretng;
+    update_razor_wire_end_to_thing(p_wire, p_person);
+
+    add_node_thing(p_wire->ThingOffset);
+
+    play_dist_sample(p_person, 67, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_4EVER, 1);
+    p_person->Flag2 |= TgF2_Unkn0001;
 }
 
 void finalise_razor_wire(struct Thing *p_person)
 {
+#if 0
     asm volatile ("call ASM_finalise_razor_wire\n"
         : : "a" (p_person));
+    return;
+#endif
+    struct Thing *p_wire;
+    s32 vec_x, vec_y, vec_z;
+    short new_vect;
+
+    p_person->Flag2 &= ~(TgF2_Unkn0001|TgF2_Unkn0004);
+    stop_sample_using_heap(p_person->ThingOffset, 67);
+
+    p_wire = &things[p_person->U.UPerson.SpecialOwner];
+
+    if (razor_wire_length_too_small(p_wire)) {
+        remove_thing(p_wire->ThingOffset);
+        delete_node(p_wire);
+        return;
+    }
+
+    vec_x = PRCCOORD_TO_MAPCOORD(p_wire->X);
+    vec_y = PRCCOORD_TO_YCOORD(p_wire->Y);
+    vec_z = PRCCOORD_TO_MAPCOORD(p_wire->Z);
+
+    // Insert a collision vector spanning the wire,
+    // from its origin point to where it was dragged to
+    new_vect = dynamic_insert_vect(vec_x, vec_y + 60, vec_z,
+      p_wire->VX + 50, p_wire->VY * 8 + 60, p_wire->VZ,
+      -p_wire->ThingOffset, 2);
+    if (new_vect == 0) {
+        remove_thing(p_wire->ThingOffset);
+        delete_node(p_wire);
+        return;
+    }
+
+    p_wire->Timer1 = 2000;
+    p_wire->Health = 20;
+    p_wire->U.UEffect.Group = p_person->U.UPerson.EffectiveGroup;
+    p_wire->Frame = new_vect;
 }
 
 void init_lay_razor(struct Thing *p_thing, short x, short y, short z, int flag)
 {
+#if 0
     asm volatile (
       "push %4\n"
       "call ASM_init_lay_razor\n"
-        : : "a" (p_thing), "d" (x), "b" (y), "c" (z), "g" (flag));
+        : : "a" (p_thing), "d" (x), "b" (y), "c" (z), "g" ((u32)flag));
+    return;
+#endif
+    (void)y;
+    p_thing->State = PerSt_GOTO_POINT;
+    p_thing->U.UPerson.ComTimer = -1;
+    p_thing->Timer1 = 0x30;
+    p_thing->StartTimer1 = 0x30;
+    p_thing->SubState = 0;
+    p_thing->U.UPerson.ComRange = 1;
+    p_thing->U.UPerson.GotoX = x;
+    p_thing->U.UPerson.GotoZ = z;
+
+    if (p_thing->U.UPerson.PathIndex != 0) {
+        remove_path(p_thing);
+        p_thing->U.UPerson.PathIndex = 0;
+    }
+
+    if ((p_thing->Flag2 & TgF2_Unkn0001) != 0) {
+        finalise_razor_wire(p_thing);
+    }
+
+    init_razor_wire(p_thing, flag);
+    p_thing->Flag2 |= TgF2_Unkn0004;
+}
+
+TbBool person_collect_energy_from_lay_wire(struct Thing *p_person, struct Thing *p_wire)
+{
+    // No energy cost for NPCs
+    if ((p_person->Flag & TngF_PlayerAgent) == 0) {
+        return true;
+    }
+
+    p_person->U.UPerson.Energy -= 15;
+    if (p_wire->SubType == 0)
+        p_person->U.UPerson.Energy -= 30;
+
+    return (p_person->U.UPerson.Energy >= 0);
 }
 
 void update_razor_wire(struct Thing *p_person)
 {
+#if 0
     asm volatile ("call ASM_update_razor_wire\n"
         : : "a" (p_person));
+    return;
+#endif
+    struct Thing *p_wire;
+
+    p_wire = &things[p_person->U.UPerson.SpecialOwner];
+
+    if (person_moved_lay_wire(p_person, p_wire))
+    {
+        if (!person_collect_energy_from_lay_wire(p_person, p_wire)) {
+            finalise_razor_wire(p_person);
+            return;
+        }
+    }
+
+    update_razor_wire_end_to_thing(p_wire, p_person);
 }
 
 void init_laser_beam(struct Thing *p_owner, ushort start_age, ubyte stype)
@@ -2484,7 +2674,7 @@ TbBool weapon_shooting_fluid_creates_splash(MapCoord cor_x, MapCoord cor_z, usho
     {
         // Create water splash effect
         cor_y = alt_at_point(cor_x, cor_z) >> 8;
-        p_sthing = create_scale_effect(cor_x, cor_y, cor_z, 1087, timer);
+        p_sthing = create_scale_effect(cor_x, cor_y, cor_z, SPLASH_ANIM_WATER, timer);
         if (p_sthing != NULL) {
             p_sthing->Object = first_size + (LbRandomAnyShort() & 0x7F);
             p_sthing->SubType = 60;
@@ -2496,11 +2686,12 @@ TbBool weapon_shooting_fluid_creates_splash(MapCoord cor_x, MapCoord cor_z, usho
     {
         // Create sludge bulge effect
         cor_y = alt_at_point(cor_x, cor_z) >> 8;
-        p_sthing = create_scale_effect(cor_x, cor_y, cor_z, 1091, timer);
+        p_sthing = create_scale_effect(cor_x, cor_y, cor_z, SPLASH_ANIM_SLUDGE, timer);
         if (p_sthing != NULL) {
-            p_sthing->Object = first_size + (LbRandomAnyShort() & 0x7F);
-            // Generic type which just plays animation until end
-            p_sthing->SubType = 58;
+            // Sludge is dense, so bulges are bulkier than water splashes
+            p_sthing->Object = first_size + SPLASH_SLUDGE_EXTRA_SIZE + (LbRandomAnyShort() & 0x7F);
+            // Splash type, spawns more bulges around like water splash does
+            p_sthing->SubType = 60;
             play_dist_ssample(p_sthing, 25, FULL_VOL, EQUL_PAN, NORM_PTCH, LOOP_NO, 3);
         }
         return true;
@@ -2881,7 +3072,6 @@ void init_minigun(struct Thing *p_owner)
           &prc_beg_pt, p_owner, wtype);
         allow_gnd_hit_eff = true;
     }
-    weapon_sweep(p_owner, &cor_fin_x, &cor_fin_y, &cor_fin_z);
     cor_beg_x = PRCCOORD_TO_MAPCOORD(prc_beg_pt.R[0]);
     cor_beg_y = PRCCOORD_TO_MAPCOORD(prc_beg_pt.R[1]);
     cor_beg_z = PRCCOORD_TO_MAPCOORD(prc_beg_pt.R[2]);
@@ -2889,6 +3079,7 @@ void init_minigun(struct Thing *p_owner)
     cor_fin_x = PRCCOORD_TO_MAPCOORD(prc_fin_pt.R[0]);
     cor_fin_y = PRCCOORD_TO_MAPCOORD(prc_fin_pt.R[1]);
     cor_fin_z = PRCCOORD_TO_MAPCOORD(prc_fin_pt.R[2]);
+    weapon_sweep(p_owner, &cor_fin_x, &cor_fin_y, &cor_fin_z);
     rhit = bul_path_end(cor_beg_x, cor_beg_y, cor_beg_z, &cor_fin_x, &cor_fin_y, &cor_fin_z, 50, p_owner, &status);
 
     if ((rhit & 0x80000000) != 0) // hit 3D object collision vector
@@ -4517,7 +4708,7 @@ static void process_energy_recovery(struct Thing *p_person)
 
 static void process_health_recovery(struct Thing *p_person)
 {
-    ulong mask;
+    u32 mask;
 
     if ((p_person->Flag & TngF_PlayerAgent) != 0)
         mask = 1;
@@ -5243,15 +5434,18 @@ void process_weapon(struct Thing *p_person)
     }
 }
 
-s32 laser_hit_at(s32 x1, s32 y1, s32 z1, s32 *x2, s32 *y2, s32 *z2, struct Thing *p_shot)
+s32 laser_hit_at(s32 cor1_x, s32 cor1_y, s32 cor1_z,
+  s32 *p_cor2_x, s32 *p_cor2_y, s32 *p_cor2_z,
+  struct Thing *p_shot)
 {
+#if 1
     s32 ret;
     // Pushed through a register holding them: a "g" operand may be placed
     // relative to the stack pointer, which each push moves.
     int stkargs[3];
 
-    stkargs[0] = (int)(intptr_t)y2;
-    stkargs[1] = (int)(intptr_t)z2;
+    stkargs[0] = (int)(intptr_t)p_cor2_y;
+    stkargs[1] = (int)(intptr_t)p_cor2_z;
     stkargs[2] = (int)(intptr_t)p_shot;
 
     asm volatile (
@@ -5260,9 +5454,10 @@ s32 laser_hit_at(s32 x1, s32 y1, s32 z1, s32 *x2, s32 *y2, s32 *z2, struct Thing
       "push 0(%5)\n"
       "call ASM_laser_hit_at\n"
         : "=r" (ret)
-        : "a" (x1), "d" (y1), "b" (z1), "c" (x2), "S" (stkargs)
+        : "a" (cor1_x), "d" (cor1_y), "b" (cor1_z), "c" (p_cor2_x), "S" (stkargs)
         : "cc", "memory");
     return ret;
+#endif
 }
 
 /******************************************************************************/

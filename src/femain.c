@@ -46,6 +46,7 @@
 #include "feresearch.h"
 #include "feshared.h"
 #include "festorage.h"
+#include "feworld.h"
 #include "guiboxes.h"
 #include "guitext.h"
 #include "game_data.h"
@@ -55,6 +56,7 @@
 #include "game_sprts.h"
 #include "game.h"
 #include "keyboard.h"
+#include "misstat.h"
 #include "mydraw.h"
 #include "network.h"
 #include "packetfe.h"
@@ -68,8 +70,18 @@
 /******************************************************************************/
 #define SYSMNU_BUTTONS_COUNT 6
 
+struct ScreenBoxBase global_top_bar_box = {4, 4, 632, 15};
+struct ScreenBoxBase global_apps_bar_box = {3, 432, 634, 48};
+struct SynTime global_date;
+
 struct ScreenButton sysmnu_buttons[SYSMNU_BUTTONS_COUNT] = {0};
-extern char options_title_text[];
+
+/** Option title text buffer.
+ *
+ * To be used only if the title being set is not a global localized string.
+ * Global strings can be set directly as ScreenBox Text.
+ */
+char options_title_text[20];
 
 struct ScreenButton main_quit_button = {0};
 struct ScreenButton main_login_button = {0};
@@ -78,54 +90,55 @@ struct ScreenButton main_load_button = {0};
 
 struct ScreenBox alert_box;
 struct ScreenButton alert_OK_button;
+char alert_text[200];
+short alert_textpos = 0;
 ubyte show_alert = 0;
 
 struct ScreenTextBox heading_box = {0};
 struct ScreenTextBox loading_INITIATING_box = {0};
 struct ScreenTextBox unkn13_SYSTEM_button = {0};
 
-extern ubyte research_curr_wep_daily_done;
-extern ubyte research_curr_mod_daily_done;
-extern ubyte byte_1C497D;
-extern ubyte month_days[12];
+struct SynTime research_curr_wep_date;
+struct SynTime research_curr_mod_date;
+ubyte research_curr_wep_daily_done = 0;
+ubyte research_curr_mod_daily_done = 0;
+ubyte byte_1C497D;
 
-extern ubyte enter_game;
+ubyte byte_155174 = 166;
+ubyte byte_155175[] = {
+  167, 168, 169, 170, 171, 172, 173, 174,
+};
+ubyte byte_155180 = 109;
+ubyte byte_155181[] = {
+  111, 65, 105, 162, 236, 253, 254, 87,
+};
 
-extern char alert_text[200];
-short alert_textpos = 0;
-
-struct ScreenBoxBase global_top_bar_box = {4, 4, 632, 15};
-struct ScreenBoxBase global_apps_bar_box = {3, 432, 634, 48};
+ubyte game_projector_speed = 0;
+ubyte enter_game = false;
+ubyte game_system_screen = SySc_NONE;
+ubyte redraw_screen_flag = 0;
+ubyte reload_background_flag = 1;
+TbBool map_editor = false;
 
 /******************************************************************************/
 
-ubyte ac_main_do_my_quit(ubyte click);
-ubyte ac_main_do_login_1(ubyte click);
 ubyte goto_savegame(ubyte click);
-ubyte ac_main_do_map_editor(ubyte click);
-ubyte ac_alert_OK(ubyte click);
-ubyte ac_do_sysmnu_button(ubyte click);
 
-long time_difference(struct SynTime *tm1, struct SynTime *tm2)
+void global_date_new_game_reset(void)
 {
-    return 60 * (tm1->Hour - (long)tm2->Hour) + tm1->Minute - (long)tm2->Minute;
+    global_date.Day = 2;
+    global_date.Month = 6;
+    global_date.Year = 74;
 }
 
-/** Increment timestamp stored in given syntime by one day.
- */
-void syntime_inc_day(struct SynTime *tm)
+void global_date_update_after_mission(void)
 {
-    tm->Day++;
-    if (tm->Day > month_days[tm->Month-1])
-    {
-        tm->Month++;
-        tm->Day = 1;
-        if (tm->Month > 12) {
-            tm->Year++;
-            tm->Month = 1;
-            tm->Year %= 100;
-        }
-    }
+    struct MissionStatus *p_mistat;
+
+    p_mistat = &mission_status[open_brief];
+
+    syntime_inc_days(&global_date, p_mistat->CityDays);
+    syntime_inc_hours(&global_date, p_mistat->CityHours);
 }
 
 short get_fe_max_detail_for_screen_res(short screen_width, short screen_height)
@@ -574,11 +587,11 @@ void show_sysmenu_screen(void)
             reset_options_gfx_boxes_flags();
             break;
         case SySc_LOGOUT:
-            if (login_control__State == LognCt_Unkn5)
+            if (login_control[0].State == LognCt_NetStarted)
             {
                 net_schedule_local_player_logout();
-                byte_15516D = -1;
-                byte_15516C = -1;
+                selected_net_user = -1;
+                selected_net_session = -1;
                 switch_net_screen_boxes_to_initiate();
                 net_unkn_func_33();
             }
@@ -714,7 +727,7 @@ void global_date_tick(void)
     {
         if (!byte_1C497D) {
             byte_1C497D = 1;
-            syntime_inc_day(&global_date);
+            syntime_inc_days(&global_date, 1);
         }
     }
 
@@ -927,7 +940,6 @@ static void global_credits_box_draw(void)
 static void global_citydrop_box_draw(void)
 {
     const char *text;
-    uint n;
     const char *subtext;
     char locstr[50];
     short cx, cy;
@@ -944,12 +956,11 @@ static void global_citydrop_box_draw(void)
     lbFontPtr = small_med_font;
     my_set_text_window(cx + 1, cy + 1, 198, global_top_bar_box.Height - 2);
 
-    if (login_control__City == -1) {
+    if (login_control[0].City == -1) {
         subtext = "";
     } else {
-        unkn_city_no = login_control__City;
-        n = cities[unkn_city_no].TextIndex[0];
-        subtext = (char *)&memload[n];
+        map_hl_city_id = login_control[0].City;
+        subtext = city_full_name(map_hl_city_id);
     }
     sprintf(locstr, "%s: %s", gui_strings[446], subtext);
     text = loctext_to_gtext(locstr);
@@ -974,7 +985,7 @@ static void global_techlevel_box_draw(void)
     lbFontPtr = small_med_font;
     my_set_text_window(cx + 1, cy + 1, 154, global_top_bar_box.Height - 2);
 
-    sprintf(locstr, "%s: %d", gui_strings[447], login_control__TechLevel);
+    sprintf(locstr, "%s: %d", gui_strings[447], login_control[0].TechLevel);
     text = loctext_to_gtext(locstr);
     draw_text_purple_list2(3, 3, text, 0);
 }
@@ -984,7 +995,7 @@ void show_purple_status_top_bar(void)
     global_date_box_draw();
     global_time_box_draw();
 
-    if (login_control__State == LognCt_Unkn5)
+    if (login_control[0].State == LognCt_NetStarted)
     {
         global_citydrop_box_draw();
         global_techlevel_box_draw();
@@ -1070,45 +1081,6 @@ void show_mission_loading_screen(void)
 
     loading_INITIATING_box.Flags = GBxFlg_Unkn0001;
     wait_for_sound_sample_finish(118);
-}
-
-TbResult load_mapout(ubyte **pp_buf, const char *dir)
-{
-    char locstr[52];
-    ubyte *p_buf;
-    long len;
-    int i;
-    TbResult ret;
-
-    p_buf = *pp_buf;
-    ret = Lb_OK;
-
-    for (i = 0; i < 6; i++)
-    {
-        dword_1C529C[i] = (short *)p_buf;
-        sprintf(locstr, "%s/mapout%02d.dat", dir, i);
-        len = LbFileLoadAt(locstr, dword_1C529C[i]);
-        if (len == -1) {
-            LOGERR("Could not read file '%s'", locstr);
-            ret = Lb_FAIL;
-            len = 64;
-            LbMemorySet(p_buf, '\0', len);
-        }
-        p_buf += len;
-    }
-
-    landmap_2B4 = (short *)p_buf;
-    sprintf(locstr, "%s/mapinsid.dat", dir);
-    len = LbFileLoadAt(locstr, p_buf);
-    if (len == -1) {
-        ret = Lb_FAIL;
-        len = 64;
-        LbMemorySet(p_buf, '\0', len);
-    }
-    p_buf += len;
-
-    *pp_buf = p_buf;
-    return ret;
 }
 
 TbResult load_all_sprites_purple_mode(void)
@@ -1227,6 +1199,18 @@ TbBool init_purple_mode_colors_and_sprites(void)
 
     LOGSYNC("Done, ret=%s", ret ? "success" : "fail");
     return ret;
+}
+
+void reset_frontend_player_state(void)
+{
+    selected_city_id = -1;
+    reset_equip_screen_player_state();
+    reset_cryo_screen_player_state();
+    reset_world_screen_player_state();
+    reset_brief_screen_player_state();
+    reset_research_screen_player_state();
+    clear_all_scanner_signals();
+    reset_app_bar_player_state();
 }
 
 /******************************************************************************/

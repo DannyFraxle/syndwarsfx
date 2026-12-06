@@ -17,10 +17,27 @@ the DOS-specific parts with platform-independent code, using [SDL](https://www.l
 for input and video display, [Vorbis](https://xiph.org/vorbis/) for music and
 [OpenAL](https://www.openal.org/) for sound.
 
+## Completeness
+
+### In term of game files
+
 An executable and some, but not all, neccessary data files are provided with this
 port. This means that some of game data are not included. To install the
 **SyndWarsFX3D**, you will need to have the original data from either
 *Syndicate Wars CD*, or digital distribution.
+
+The file packages provided with this port do contain new resources, which
+were not part of the original game. This includes extra sounds and higher
+resolution graphics assets.
+
+### In term of gameplay
+
+Nothing is missing from the single player gameplay, since the port uses original
+code for parts which are not remade yet. In fact, some cut and beta features were
+revived.
+
+Multiplayer is not working though - network code is missing. It will allow to
+start a new MP game, but with one player only and no real network connection.
 
 ## Community
 
@@ -320,7 +337,7 @@ Next, proceed with the build steps; we will do that in a separate folder.
 
 ```
 mkdir -p release; cd release
-PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig" CFLAGS="-m32" CXXFLAGS="-m32" LDFLAGS="-m32" ../configure --disable-lb-wscreen-control
+PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig" CFLAGS="-m32 -fno-PIC -fno-PIE" CXXFLAGS="-m32 -fno-PIC -fno-PIE" LDFLAGS="-m32 -fno-PIC -fno-PIE" ../configure --disable-lb-wscreen-control
 make V=1
 ```
 
@@ -333,12 +350,16 @@ In case you also want a debug build:
 
 ```
 mkdir -p debug; cd debug
-PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig" CPPFLAGS="-DDEBUG -D__DEBUG" CFLAGS="-m32 -g -O0 -Wall" CXXFLAGS="-m32 -g -O0 -Wall" LDFLAGS="-m32 -g -O0 -Wall" ../configure --disable-lb-wscreen-control
+PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig" CPPFLAGS="-DDEBUG -D__DEBUG" CFLAGS="-m32 -fno-PIC -fno-PIE -g -O0 -Wall" CXXFLAGS="-m32 -fno-PIC -fno-PIE -g -O0 -Wall" LDFLAGS="-m32 -fno-PIC -fno-PIE -g -O0 -Wall" ../configure --disable-lb-wscreen-control
 make V=1
 ```
 
 Explanation of the parameters:
 
+* The `-fno-PIC -fno-PIE` are disabling compiling Position Independent Code
+  and generating Position Independent Executable. These features are not
+  compatible with the assembly code within this project, especially with
+  the way assembly code calls back to remade C functions.
 * The `-g -O0` flags make it easier to use a debugger like _GDB_ with the
   binary, by storing symbols and disabling code optimizations.
 * The `-Wall` flags enable displaying more warnings during compilation.
@@ -418,7 +439,7 @@ the default mingw64 ones:
 
 ```
 mkdir -p release; cd release
-PATH="/mingw32/bin:$PATH" PKG_CONFIG_PATH="/mingw32/lib/pkgconfig" CFLAGS="-m32" CXXFLAGS="-m32" LDFLAGS="-m32" ../configure --prefix=/mingw32 --disable-lb-wscreen-control
+PATH="/mingw32/bin:$PATH" PKG_CONFIG_PATH="/mingw32/lib/pkgconfig" CFLAGS="-m32 -fno-PIC -fno-PIE" CXXFLAGS="-m32 -fno-PIC -fno-PIE" LDFLAGS="-m32 -fno-PIC -fno-PIE" ../configure --prefix=/mingw32 --disable-lb-wscreen-control
 PATH="/mingw32/bin:$PATH" make V=1
 ```
 

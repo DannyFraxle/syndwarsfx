@@ -42,14 +42,15 @@ struct ScreenButton storage_LOAD_button = {0};
 struct ScreenButton storage_SAVE_button = {0};
 struct ScreenButton storage_NEW_MORTAL_button = {0};
 struct ScreenTextBox storage_slots_box = {0};
-extern ubyte byte_1C4880[8];
+ubyte byte_1C4880[8];
+
+ubyte restore_savegame = 0;
 
 /******************************************************************************/
 
 ubyte do_storage_NEW_MORTAL(ubyte click);
 ubyte load_game_slot(ubyte click);
 ubyte save_game_slot(ubyte click);
-ubyte ac_show_menu_storage_slots_box(struct ScreenTextBox *p_box);
 
 int autosave_game(void)
 {

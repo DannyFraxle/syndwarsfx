@@ -290,6 +290,8 @@ typedef struct {
     float fpv_fog_start;        /**< First-person rain fog: eye distance (world units)
                                      where the haze starts. Default 600. */
     float fpv_fog_end;          /**< ...and where it reaches full density. Default 4500. */
+    float fpv_hit_flash;        /**< Peak opacity of the red "hit" screen tint, 0..1
+                                     (default 0.5). */
     float fpv_beam_max_px;      /**< Cap on a beam core's half-width in pixels (the
                                      glow is capped at 3x this). Default 24. */
 } HwrLightDefaults;

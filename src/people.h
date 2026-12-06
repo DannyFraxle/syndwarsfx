@@ -265,11 +265,10 @@ extern struct PeepStat peep_type_stats[];
 extern ushort people_frames[SubTT_PERS_COUNT][22];
 
 extern ushort word_1531DA;
-extern ushort word_17FA58[400];
 
-extern ushort head_my_path;
-extern ushort path_count;
 extern struct MyPath my_paths[1600];
+extern ushort path_count;
+extern ushort head_my_path;
 
 extern short unkn01_thing_idx;
 
@@ -393,6 +392,13 @@ void set_person_energy_stamina_type(struct Thing *p_person, ushort stype);
 void init_person_thing(struct Thing *p_person);
 void person_give_best_mods(struct Thing *p_person);
 short calc_person_speed(struct Thing *p_person);
+
+/** Returns angle of a deviation cone when shooting heavy weapons.
+ *
+ * The returned value is the opposite to accuracy, meaning the greater the
+ * value, the lower accuracy is.
+ */
+short calc_person_heavy_weapon_spread(struct Thing *p_person);
 
 void check_persons_target(struct Thing *p_person);
 void check_persons_target2(struct Thing *p_person);
@@ -518,6 +524,15 @@ void person_init_get_item_fast(struct Thing *p_person, short item, ushort plyr);
 void person_init_plant_mine_fast(struct Thing *p_thing, short x, short y, short z, int face);
 void person_init_plant_mine(struct Thing *p_person, short x, short y, short z, int face);
 void set_person_dead(struct Thing *p_person, ushort anim_mode);
+
+/** Updates mission/scoring stats for a person killed by p_attacker.
+ */
+void person_update_kill_stats(struct Thing *p_attacker, struct Thing *p_victim);
+
+/** Applies a recoil/knockback impulse to a person, in the direction given
+ * by the (vx,vy,vz) vector.
+ */
+void init_recoil(struct Thing *p_person, short vx, short vy, short vz, ushort type);
 
 /** Selects a wielded weapon for the thing, or hides the weapon currently in hands.
  *

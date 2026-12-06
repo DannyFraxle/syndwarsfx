@@ -20,6 +20,7 @@
 
 #include "bfbox.h"
 #include "bfutility.h"
+#include "bfmath.h"
 #include "bfmemut.h"
 #include "bfscreen.h"
 #include "ssampply.h"
@@ -32,7 +33,6 @@
 #include "command.h"
 #include "display.h"
 #include "engindrwlstx.h"
-#include "enginfexpl.h"
 #include "enginsngobjs.h"
 #include "enginsngtxtr.h"
 #include "frame_sprani.h"
@@ -45,7 +45,9 @@
 #include "pepgroup.h"
 #include "player.h"
 #include "sound.h"
+#include "thing_expld.h"
 #include "thing_fire.h"
+#include "thing_search.h"
 #include "vehicle.h"
 #include "game.h"
 #include "swlog.h"
@@ -61,12 +63,23 @@ struct UnkFLight { // sizeof=0x0A
     ubyte unfulgt_9;
 };
 
+struct AnimPage { // sizeof=0x0A
+	ubyte PageNo;
+	ubyte X;
+	ubyte Y;
+	ubyte Width;
+	ubyte Height;
+	ubyte No;
+	u32 apunknfld_6;
+};
+
 #pragma pack()
 /******************************************************************************/
 
+struct UnkFLight unkn_full_lights[50];
 ushort next_unkn_full_light = 1;
-extern struct UnkFLight unkn_full_lights[50];
-extern u32 things_init_times; // = 0;
+
+u32 things_init_times = 0;
 
 ubyte debug_log_things = 0;
 
@@ -83,6 +96,12 @@ short static_radii[] = {
    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+};
+
+struct AnimPage door_anim_page[] = {
+  {2,    0, 0x20, 0x20, 0x20, 5, 0},
+  {2, 0x60, 0x60, 0x10, 0x20, 5, 0},
+  {2, 0x60, 0x60, 0x10, 0x20, 5, 0},
 };
 
 const char *thing_type_names[] = {
@@ -152,7 +171,17 @@ const char *state_change_result_names[] = {
     "goal unattainable",
 };
 
-ThingIdx same_type_head[256+32] = {0};
+struct Thing *things = NULL;
+ushort things_used;
+ThingIdx things_used_head;
+ThingIdx things_empty_head;
+
+struct SimpleThing *sthings = NULL;
+ushort sthings_used;
+ThingIdx sthings_used_head;
+ThingIdx sthings_empty_head;
+
+ThingIdx same_type_head[256 + PEOPLE_GROUPS_LIMIT + 1] = {0};
 
 /******************************************************************************/
 
@@ -315,15 +344,6 @@ void init_just_things(void)
         :  :  : "eax" );
 }
 
-uint sea_texture(int tex)
-{
-    uint ret;
-    asm volatile (
-      "call ASM_sea_texture\n"
-        : "=r" (ret) : "a" (tex));
-    return ret;
-}
-
 void init_things(void)
 {
 #if 0
@@ -364,7 +384,7 @@ void apply_full_light(short lx, short lz, ushort b, ushort intens, ushort lid)
     asm volatile (
       "push %4\n"
       "call ASM_apply_full_light\n"
-        : : "a" (lx), "d" (lz), "b" (b), "c" (intens), "g" (lid));
+        : : "a" (lx), "d" (lz), "b" (b), "c" (intens), "g" ((u32)lid));
     return;
 }
 
@@ -398,6 +418,38 @@ void unkn_update_lights(void)
     return;
 }
 
+int recalc_rocket_direction(struct Thing *p_rocket)
+{
+#if 0
+    int ret;
+    asm volatile ("call ASM_recalc_rocket_direction\n"
+        : "=r" (ret) : "a" (p_rocket));
+    return ret;
+#endif
+    struct Thing *p_target;
+    int cor_dx, cor_dy, cor_dz;
+    int new_vx, new_vy, new_vz;
+    int dist;
+
+    p_target = p_rocket->PTarget;
+    cor_dx = (p_target->X - p_rocket->X) >> 8;
+    cor_dz = (p_target->Z - p_rocket->Z) >> 8;
+    cor_dy = (p_target->Y - p_rocket->Y) >> 8;
+    dist = LbSqrL(cor_dx * cor_dx + cor_dz * cor_dz);
+    if (dist == 0)
+        dist = 1;
+    new_vx = (cor_dx << 8) / dist;
+    new_vy = (cor_dy << 8) / dist;
+    new_vz = (cor_dz << 8) / dist;
+    if (new_vx * p_rocket->VX + new_vy * p_rocket->VY + new_vz * p_rocket->VZ < 0)
+        return 0;
+
+    p_rocket->VX = new_vx;
+    p_rocket->VY = new_vy;
+    p_rocket->VZ = new_vz;
+    return 1;
+}
+
 void process_rocket(struct Thing *p_rocket)
 {
     //TODO modify to make the rocket disappear when falling into sludge
@@ -411,6 +463,13 @@ void process_laser_guided(struct Thing *p_laser)
     asm volatile (
       "call ASM_process_laser_guided\n"
         : : "a" (p_laser));
+}
+
+void process_c_iff(struct Thing *p_mine)
+{
+    asm volatile (
+      "call ASM_process_c_iff\n"
+        : : "a" (p_mine));
 }
 
 void process_mine(struct SimpleThing *p_mine)
@@ -527,7 +586,7 @@ void process_grenade(struct Thing *p_grenade)
             cor_x = PRCCOORD_TO_MAPCOORD(p_grenade->X);
             cor_z = PRCCOORD_TO_MAPCOORD(p_grenade->Z);
             cor_y = PRCCOORD_TO_MAPCOORD(alt_at_point(cor_x, cor_z));
-            p_effect = create_scale_effect(cor_x, cor_y, cor_z, 1087, 8);
+            p_effect = create_scale_effect(cor_x, cor_y, cor_z, SPLASH_ANIM_WATER, 8);
             if (p_effect != NULL) {
                 p_effect->SubType = 60;
                 p_effect->Object = 62 + (LbRandomAnyShort() & 0x7F);
@@ -546,11 +605,11 @@ void process_grenade(struct Thing *p_grenade)
             cor_x = PRCCOORD_TO_MAPCOORD(p_grenade->X);
             cor_z = PRCCOORD_TO_MAPCOORD(p_grenade->Z);
             cor_y = PRCCOORD_TO_MAPCOORD(alt_at_point(cor_x, cor_z));
-            p_effect = create_scale_effect(cor_x, cor_y, cor_z, 1091, 8);
+            p_effect = create_scale_effect(cor_x, cor_y, cor_z, SPLASH_ANIM_SLUDGE, 8);
             if (p_effect != NULL) {
-                p_effect->Object = 62 + (LbRandomAnyShort() & 0x7F);
-                // Generic type which just plays animation until end
-                p_effect->SubType = 58;
+                p_effect->Object = 62 + SPLASH_SLUDGE_EXTRA_SIZE + (LbRandomAnyShort() & 0x7F);
+                // Splash type, spawns more bulges around like water splash does
+                p_effect->SubType = 60;
                 create_sound_effect(cor_x, cor_y, cor_z, 25, 0, 0);
             }
             remove_thing(p_grenade->ThingOffset);
@@ -668,6 +727,62 @@ void process_laser(struct Thing *p_laser)
         : : "a" (p_laser));
 }
 
+struct SimpleThing *create_temp_light(int prc_x, int prc_y, int prc_z,
+  short min_bright, short duration, short range_bright)
+{
+    short thing;
+    struct SimpleThing *p_sthing;
+
+    thing = get_new_sthing();
+    if (thing == 0)
+        return NULL;
+    if (thing <= -(STHINGS_LIMIT + 1))
+        return NULL;
+
+    p_sthing = &sthings[thing];
+
+    p_sthing->Type = SmTT_TEMP_LIGHT;
+    //TODO switch from precise coords to map coords when all callers are remade
+    p_sthing->X = prc_x; // MAPCOORD_TO_PRCCOORD(cor_x,127);
+    p_sthing->Y = prc_y; // MAPCOORD_TO_PRCCOORD(cor_y,127);
+    p_sthing->Z = prc_z; // MAPCOORD_TO_PRCCOORD(cor_z,127);
+    p_sthing->Timer1 = duration;
+    p_sthing->U.ULight.MinBright = min_bright;
+    p_sthing->U.ULight.RangeBright = range_bright;
+
+    return p_sthing;
+}
+
+struct SimpleThing *create_growing_e_strand(int x, int y, int z,
+  struct Thing *p_thing, int health, int owner)
+{
+#if 1
+    struct SimpleThing *ret;
+    // Pushed through a register holding them: a "g" operand may be placed
+    // relative to the stack pointer, which each push moves.
+    int stkargs[2];
+
+    stkargs[0] = (int)(intptr_t)health;
+    stkargs[1] = (int)(intptr_t)owner;
+
+    asm volatile (
+      "push 4(%5)\n"
+      "push 0(%5)\n"
+      "call ASM_create_growing_e_strand\n"
+        : "=r" (ret)
+        : "a" ((s32)x), "d" ((s32)y), "b" ((s32)z), "c" (p_thing), "S" (stkargs)
+        : "cc", "memory");
+    return ret;
+#endif
+}
+
+void create_another_strand(struct SimpleThing *p_sthing)
+{
+    asm volatile (
+      "call ASM_create_another_strand\n"
+        : : "a" (p_sthing));
+}
+
 void process_electric_strand(struct SimpleThing *p_sthing)
 {
     asm volatile (
@@ -687,6 +802,57 @@ void process_stasis_pod(struct SimpleThing *p_sthing)
     asm volatile (
       "call ASM_process_stasis_pod\n"
         : : "a" (p_sthing));
+}
+
+void find_and_stasis(struct SimpleThing *p_stasis, int radius)
+{
+    asm volatile ("call ASM_find_and_stasis\n"
+        :  : "a" (p_stasis), "d" (radius));
+}
+
+void find_and_time_travel(struct SimpleThing *p_sthing)
+{
+#if 0
+    asm volatile ("call ASM_find_and_time_travel\n"
+        :  : "a" (p_sthing));
+#endif
+    struct Thing *p_hittng;
+
+    p_hittng = check_for_radius_hit_person(
+      p_sthing->X, p_sthing->Y, p_sthing->Z,
+      p_sthing->Radius, 0, 1, 0);
+    if (p_hittng == NULL) {
+        return;
+    }
+
+    if (p_hittng->Type == TT_VEHICLE)
+    {
+        struct Thing *p_person;
+        ThingIdx person;
+
+        for (person = p_hittng->U.UVehicle.PassengerHead;
+          person != 0; person = p_person->U.UPerson.LinkPassenger)
+        {
+            p_person = &things[person];
+            p_person->Flag2 |= 0x0002;
+        }
+    }
+    if ((p_hittng->Type != SmTT_STATIC) &&
+      (p_hittng->Type != TT_BUILDING))
+    {
+        delete_node(p_hittng);
+        p_hittng->Flag2 |= 0x0002;
+        p_hittng->U.UPerson.SpecialTimer = 100;
+        play_dist_sample(p_hittng, 0x33u, 0x7Fu, 0x40u, 100, 0, 3);
+    }
+    if (p_hittng->Type == TT_PERSON)
+    {
+        stop_looped_weapon_sample(p_hittng,
+          p_hittng->U.UPerson.CurrentWeapon);
+        if ((p_hittng->Flag2 & 0x0001) != 0) {
+            finalise_razor_wire(p_hittng);
+        }
+    }
 }
 
 void process_time_pod(struct SimpleThing *p_sthing)
@@ -760,6 +926,14 @@ void process_unkn58(struct SimpleThing *p_sthing)
     p_sthing->Frame = frm;
 }
 
+ubyte napalm_person(struct Thing *p_person, ushort multi)
+{
+    ubyte ret;
+    asm volatile ("call ASM_napalm_person\n"
+        : "=r" (ret) : "a" (p_person), "d" (multi));
+    return ret;
+}
+
 void process_drift_smoke(struct SimpleThing *p_sthing, ThingIdx thing_item)
 {
     asm volatile (
@@ -795,11 +969,86 @@ void process_flame1(struct SimpleThing *p_sthing)
         : : "a" (p_sthing));
 }
 
+/** Properties of extra splashes spawned around an impact on a fluid.
+ */
+struct FluidSplashProps {
+    /** Animation of the splash, which also identifies the fluid. */
+    ushort Anim;
+    /** Random mask deciding whether to skip spawning a splash; zero means never skip. */
+    ushort SkipMask;
+    /** Random mask for splash position; the splash is spread by half of it in each direction. */
+    ushort SpreadMask;
+    /** Smallest size of a splash; random size is added to it. */
+    ushort SizeBase;
+};
+
+static const struct FluidSplashProps fluid_splash_props[] = {
+    // Water, as in the original game; must stay first, as the default
+    {SPLASH_ANIM_WATER,  0x00, 0xFF, 62},
+    // Sludge is dense - about half the bulges, closer to the impact, but bulkier
+    {SPLASH_ANIM_SLUDGE, 0x01, 0x7F, 62 + SPLASH_SLUDGE_EXTRA_SIZE},
+};
+
+static const struct FluidSplashProps *get_fluid_splash_props(ushort anim)
+{
+    int i;
+
+    for (i = 0; i < (int)(sizeof(fluid_splash_props)/sizeof(fluid_splash_props[0])); i++)
+    {
+        if (fluid_splash_props[i].Anim == anim)
+            return &fluid_splash_props[i];
+    }
+    return &fluid_splash_props[0];
+}
+
 void process_splash(struct SimpleThing *p_sthing)
 {
+#if 0
     asm volatile (
       "call ASM_process_splash\n"
         : : "a" (p_sthing));
+#endif
+    const struct FluidSplashProps *p_props;
+    ushort anim, frm;
+
+    // The original always used water splash animation 1087; using the animation
+    // of the parent effect allows sludge bulges to multiply as well. Scale
+    // effects store their animation index decreased by one as StartFrame.
+    anim = p_sthing->StartFrame + 1;
+    p_props = get_fluid_splash_props(anim);
+
+    p_sthing->Timer1--;
+    // Every other turn of the timer, spawn another splash nearby; dense fluids
+    // randomly skip some. Water never skips, and does not use a random value
+    // for it, to keep the original sequence of random values.
+    if ((p_sthing->Timer1 > 0) && ((p_sthing->Timer1 & 0x01) != 0) &&
+      ((p_props->SkipMask == 0) || ((LbRandomAnyShort() & p_props->SkipMask) == 0)))
+    {
+        struct SimpleThing *p_splash;
+        ushort cor_x, cor_z;
+        int cor_y;
+        short spread;
+
+        spread = (p_props->SpreadMask + 1) / 2;
+        cor_x = PRCCOORD_TO_MAPCOORD(p_sthing->X) + (LbRandomAnyShort() & p_props->SpreadMask) - spread;
+        cor_z = PRCCOORD_TO_MAPCOORD(p_sthing->Z) + (LbRandomAnyShort() & p_props->SpreadMask) - spread;
+        cor_y = alt_at_point(cor_x, cor_z) >> 8;
+        p_splash = create_scale_effect(cor_x, cor_y, cor_z, anim, 0);
+        if (p_splash != NULL) {
+            p_splash->SubType = 60;
+            p_splash->Object = p_props->SizeBase + (LbRandomAnyShort() & 0x7F);
+        }
+    }
+
+    frm = frame[p_sthing->Frame].Next;
+
+    if ((frame[frm].Flags & 0x01) != 0) {
+        remove_sthing(p_sthing->ThingOffset);
+        delete_snode(p_sthing);
+        return;
+    }
+
+    p_sthing->Frame = frm;
 }
 
 void process_scale_effect(struct SimpleThing *p_sthing, ThingIdx thing_item)
@@ -845,6 +1094,13 @@ void process_scale_effect(struct SimpleThing *p_sthing, ThingIdx thing_item)
         process_splash(p_sthing);
         break;
     }
+}
+
+void test_stuff(int x, int y, int z, ushort owner)
+{
+    asm volatile (
+      "call ASM_test_stuff\n"
+        : : "a" (x), "d" (y), "b" (z), "c" ((int)owner));
 }
 
 void process_nuclear_bomb(struct SimpleThing *p_sthing, ThingIdx thing_item)
@@ -969,7 +1225,7 @@ void process_carried_item(struct SimpleThing *p_item)
 
 void process_temp_light(struct SimpleThing *p_sthing)
 {
-    int bri, rng;
+    int brig, rng;
     short lgtng_x, lgtng_y, lgtng_z;
 
     p_sthing->Timer1--;
@@ -977,13 +1233,13 @@ void process_temp_light(struct SimpleThing *p_sthing)
         remove_sthing(p_sthing->ThingOffset);
         return;
     }
-    bri = p_sthing->U.ULight.MinBright;
+    brig = p_sthing->U.ULight.MinBright;
     if (p_sthing->U.ULight.RangeBright != 0) {
         rng = p_sthing->U.ULight.RangeBright;
-        bri += (ushort)LbRandomAnyShort() % rng;
+        brig += (ushort)LbRandomAnyShort() % rng;
     }
     get_thing_position_mapcoords(&lgtng_x, &lgtng_y, &lgtng_z, p_sthing->ThingOffset);
-    apply_full_light(lgtng_x, lgtng_y >> 3, lgtng_z, bri, 0);
+    apply_full_light(lgtng_x, lgtng_y >> 3, lgtng_z, brig, 0);
 }
 
 void set_thing_frame(struct Thing *p_thing, ushort anim_start)
@@ -1128,11 +1384,6 @@ void process_sthing(struct SimpleThing *p_sthing, ThingIdx thing)
 
 void process_things(void)
 {
-#if 0
-    asm volatile ("call ASM_process_things\n"
-        :  :  : "eax" );
-    return;
-#endif
     int i;
     ushort plyr;
 
@@ -1169,7 +1420,7 @@ void process_things(void)
         if (ingame.fld_unkCB7 > 150)
             process_things_mines_explode((rand() & 0x1F) + 2);
         if ((net_game_play_flags & NGPF_Unkn10) != 0 && (gameturn & 0xF) == 0)
-            process_things_unkn_sub2(login_control__TechLevel, ingame.fld_unkCB7 > 100);
+            process_things_unkn_sub2(login_control[0].TechLevel, ingame.fld_unkCB7 > 100);
         if (things_used > 900)
             process_things_bang(16);
         else if ( things_used > 700 || ((gameturn & 0xF) == 0))
@@ -1178,8 +1429,8 @@ void process_things(void)
 
     if ((gameturn & 0x1F) == 0)
     {
-        for (i = 0; i < PEOPLE_GROUPS_COUNT+1; i++) {
-            group_actions[i].Storming &= ~0x4000;
+        for (i = 0; i < PEOPLE_GROUPS_LIMIT+1; i++) {
+            group_actions[i].Storming &= ~GrpAF_UnderAttack;
         }
     }
 
@@ -1543,8 +1794,71 @@ TbBool thing_intersects_cylinder(ThingIdx thing, short X, short Y, short Z, usho
 
 void build_same_type_headers(void)
 {
+#if 0
     asm volatile ("call ASM_build_same_type_headers\n"
         :  :  : "eax" );
+    return;
+#endif
+    struct Thing *p_thing;
+    short i;
+    ThingIdx thing;
+    TbBool link_all_people;
+
+    // On specific modes, people are linked into same-type lists even
+    // while under a flag which would normally exclude them
+    link_all_people = (word_1552F8 == 36) || (word_1552F8 == 18);
+
+    for (i = 0; i < 256 + PEOPLE_GROUPS_LIMIT + 1; i++)
+        same_type_head[i] = 0;
+
+    for (thing = things_used_head; thing != 0; thing = p_thing->LinkChild)
+    {
+        p_thing = &things[thing];
+
+        switch (p_thing->Type)
+        {
+        case TT_VEHICLE:
+            if (p_thing->SubType == SubTT_VEH_SHIP) {
+                p_thing->LinkSame = same_type_head[5];
+                same_type_head[5] = thing;
+            } else {
+                p_thing->LinkSame = same_type_head[2];
+                same_type_head[2] = thing;
+            }
+            break;
+        case TT_PERSON:
+        case TT_UNKN4:
+            if ((p_thing->Flag2 & (TgF2_ExistsOffMap|TgF2_AlteredSubType)) == 0 || link_all_people)
+            {
+                ubyte group;
+
+                p_thing->LinkSame = same_type_head[1];
+                same_type_head[1] = thing;
+
+                group = p_thing->U.UPerson.Group & PEOPLE_GROUPS_INDEX_MASK;
+                p_thing->LinkSameGroup = same_type_head[256 + group];
+                same_type_head[256 + group] = thing;
+            }
+            break;
+        case TT_BUILDING:
+            if (p_thing->SubType == SubTT_BLD_MGUN) {
+                p_thing->LinkSame = same_type_head[7];
+                same_type_head[7] = thing;
+            } else {
+                p_thing->LinkSame = same_type_head[3];
+                same_type_head[3] = thing;
+            }
+            break;
+        case TT_MINE:
+            if (p_thing->SubType == 48) {
+                p_thing->LinkSame = same_type_head[6];
+                same_type_head[6] = thing;
+            }
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 short get_thing_same_type_head(short ttype, short subtype)
@@ -1929,7 +2243,7 @@ struct SimpleThing *create_item(int x, int y, int z, ushort frame, ubyte subtype
     asm volatile (
       "push %5\n"
       "call ASM_create_item\n"
-        : "=r" (ret) : "a" (x), "d" (y), "b" (z), "c" (frame), "g" (subtype));
+        : "=r" (ret) : "a" (x), "d" (y), "b" (z), "c" (frame), "g" ((u32)subtype));
     return ret;
 }
 
@@ -1939,7 +2253,7 @@ struct SimpleThing *create_scale_effect(int x, int y, int z, ushort frame, short
     asm volatile (
       "push %5\n"
       "call ASM_create_scale_effect\n"
-        : "=r" (ret) : "a" (x), "d" (y), "b" (z), "c" (frame), "g" (timer));
+        : "=r" (ret) : "a" (x), "d" (y), "b" (z), "c" (frame), "g" ((s32)timer));
     return ret;
 }
 

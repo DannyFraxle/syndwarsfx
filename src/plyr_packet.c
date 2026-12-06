@@ -29,6 +29,7 @@
 
 #include "bigmap.h"
 #include "display.h"
+#include "drawtext_wrp.h"
 #include "game_bstype.h"
 #include "game_options.h"
 #include "game_speed.h"
@@ -40,12 +41,13 @@
 #include "network.h"
 #include "packet.h"
 #include "player.h"
+#include "plyr_net.h"
 #include "research.h"
 #include "sound.h"
 #include "thing.h"
 #include "swlog.h"
 /******************************************************************************/
-extern struct ShortPacket shpackets[8];
+struct ShortPacket shpackets[8];
 
 /******************************************************************************/
 
@@ -58,15 +60,15 @@ void net_player_leave(PlayerIdx plyr)
         StopCD();
         StopAllSamples();
         SetMusicVolume(100, 0);
-        LbNetworkSessionStop();
-        if (nsvc.I.Type != NetSvc_IPX && byte_1C4A6F)
+        LbNetworkSessionStop(local_player_no);
+        if (nsvc.I.Type != NetSvc_IPX && net_serial_uses_modem)
             LbNetworkHangUp();
     }
     else
     {
         net_players_num--;
-        player_message_fmt(plyr, "%s %s", unkn2_names[plyr], gui_strings[GSTR_NET_LEFT_GAME]);
-        LbNetworkSessionStop();
+        player_message_fmt(plyr, "%s %s", net_player_names[plyr], gui_strings[GSTR_NET_LEFT_GAME]);
+        LbNetworkSessionStop(plyr);
         ingame.InNetGame_UNSURE &= ~(1 << plyr);
     }
 }
@@ -414,20 +416,8 @@ int net_unkn_func_12(void *a1)
     return ret;
 }
 
-int show_message(const char *str)
-{
-    int ret;
-    asm volatile ("call ASM_show_message\n"
-        : "=r" (ret) : "a" (str));
-    return ret;
-}
-
 void net_unkn_check_1(void)
 {
-#if 0
-    asm volatile ("call ASM_net_unkn_check_1\n"
-        :  : );
-#endif
     char locstr[100];
     ushort i, m;
     s32 check_val;
@@ -468,7 +458,7 @@ void net_unkn_check_1(void)
                 if (recvd2[i] == recvd3[i])
                     continue;
 
-                sprintf(locstr, " Player >%s< Has Timed Out", unkn2_names[i]);
+                sprintf(locstr, " Player >%s< Has Timed Out", net_player_names[i]);
                 show_message(locstr);
                 ingame.InNetGame_UNSURE &= ~(1 << i);
                 if (i == local_player_no)
@@ -556,7 +546,7 @@ void net_unkn_check_1(void)
 
         if ((nsvc.I.Type == NetSvc_IPX) && (recvd[i] == 1) && (net_players_num > 2))
         {
-            sprintf(locstr, " Player >%s< is out of sync", unkn2_names[i]);
+            sprintf(locstr, " Player >%s< is out of sync", net_player_names[i]);
             show_message(locstr);
         }
         if (check_val != packets[i].D2Check)
